@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Lint for NovaTV. CI runs lintRelease for every module in launcher/; keep it at zero errors. -->
+<lint>
+    <!-- English only for now; other languages fall back to it. -->
+    <issue id="MissingTranslation" severity="informational" />
+</lint>

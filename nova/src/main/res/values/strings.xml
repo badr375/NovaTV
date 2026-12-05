@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NovaTV</string>
+
+    <!-- Home screen -->
+    <string name="hint_hold_ok">Hold OK on an app for more options</string>
+    <string name="dock_empty">Hold OK on any app below to pin it to the Top Row</string>
+    <string name="app_unavailable">%1$s couldn\'t be opened. It may have been removed or disabled.</string>
+    <string name="move_hint">Move with the arrows, press OK to drop</string>
+
+    <!-- Status buttons and Control Center -->
+    <string name="inputs">Inputs</string>
+    <string name="inputs_sub">HDMI and Live TV</string>
+    <string name="control_center">Control Center</string>
+    <string name="network">Network</string>
+    <string name="net_wifi">Wi-Fi connected</string>
+    <string name="net_ethernet">Ethernet connected</string>
+    <string name="net_connected">Connected</string>
+    <string name="net_offline">Not connected</string>
+    <string name="bluetooth">Bluetooth</string>
+    <string name="bluetooth_sub">Remotes and audio</string>
+    <string name="picture">Picture</string>
+    <string name="sound">Sound</string>
+    <string name="tv_settings">TV Settings</string>
+    <string name="google_tv">Google TV home screen</string>
+    <string name="manage_apps">Manage apps</string>
+    <string name="nova_settings">NovaTV Settings</string>
+    <string name="cc_caption">Press OK to open</string>
+    <string name="not_on_this_tv">This TV doesn\'t offer that screen</string>
+
+    <!-- Inputs -->
+    <string name="input_connected">Connected</string>
+    <string name="input_idle">Nothing detected</string>
+    <string name="input_failed">Couldn\'t switch to %1$s</string>
+    <string name="live_tv">Live TV</string>
+    <string name="live_tv_sub">The TV\'s own player</string>
+    <string name="input_picker">Input picker</string>
+    <string name="no_inputs">The TV doesn\'t list its inputs here. The remote\'s Input button still works.</string>
+
+    <!-- Tile options -->
+    <string name="open">Open</string>
+    <string name="move">Move</string>
+    <string name="pin">Add to Top Row</string>
+    <string name="unpin">Remove from Top Row</string>
+    <string name="top_row_full">The Top Row is full</string>
+    <string name="hide">Hide from Home</string>
+    <string name="hidden_toast">%1$s is hidden. Show it again in NovaTV Settings.</string>
+    <string name="app_info">App info</string>
+
+    <!-- NovaTV Settings -->
+    <string name="wallpaper">Wallpaper</string>
+    <string name="add_photo">Add photo</string>
+    <string name="photo_folder_hint">Or copy JPEG or PNG photos to %1$s</string>
+    <string name="photo_failed">That photo couldn\'t be read</string>
+    <string name="layout_section">Layout</string>
+    <string name="per_row">%1$d per row</string>
+    <string name="clock">Clock</string>
+    <string name="clock_auto">Automatic</string>
+    <string name="clock_12">12-hour</string>
+    <string name="clock_24">24-hour</string>
+    <string name="apps_section">Apps</string>
+    <string name="show_hidden">Show hidden apps (%1$d)</string>
+    <string name="hidden_restored">Hidden apps are back</string>
+    <string name="reset_layout">Reset layout</string>
+    <string name="layout_reset_done">Layout reset</string>
+    <string name="home_section">Home app</string>
+    <string name="offer_home">Offer NovaTV as a Home app</string>
+    <string name="offer_home_sub">Off by default. Google TV stays your Home unless you choose otherwise.</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="home_offered">NovaTV is now offered as a Home app. Your TV decides whether to ask.</string>
+    <string name="home_withdrawn">NovaTV is no longer offered as a Home app</string>
+    <string name="about">NovaTV %1$s. Outfit typeface, SIL Open Font License 1.1. Built on CleanYourTV (MIT licence).</string>
+</resources>

@@ -35,8 +35,11 @@ final class Glyph extends Drawable {
     static final int PLAY = 19;
     static final int PHOTO = 20;
     static final int BACK = 21;
+    static final int CHEVRON = 22;
+    static final int RESTORE = 23;
+    static final int EYE = 24;
 
-    private final int kind;
+    private int kind;
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -50,6 +53,16 @@ final class Glyph extends Drawable {
         stroke.setStrokeWidth(1.8f);
         fill.setStyle(Paint.Style.FILL);
         setColor(color);
+    }
+
+    void setKind(int k) {
+        if (kind == k) return;
+        kind = k;
+        invalidateSelf();
+    }
+
+    int kind() {
+        return kind;
     }
 
     void setColor(int color) {
@@ -248,6 +261,27 @@ final class Glyph extends Drawable {
                 path.lineTo(20, 17);
                 c.drawPath(path, stroke);
                 c.drawCircle(15.5f, 8.8f, 1.3f, fill);
+                break;
+            case CHEVRON:
+                path.moveTo(9, 5.5f);
+                path.lineTo(15.5f, 12);
+                path.lineTo(9, 18.5f);
+                c.drawPath(path, stroke);
+                break;
+            case RESTORE:
+                oval.set(4.5f, 4.5f, 19.5f, 19.5f);
+                c.drawArc(oval, -150, 300, false, stroke);
+                path.moveTo(4.2f, 5.2f);
+                path.lineTo(5.2f, 9.6f);
+                path.lineTo(9.4f, 8.4f);
+                c.drawPath(path, stroke);
+                break;
+            case EYE:
+                path.moveTo(3, 12);
+                path.quadTo(12, 3.5f, 21, 12);
+                path.quadTo(12, 20.5f, 3, 12);
+                c.drawPath(path, stroke);
+                c.drawCircle(12, 12, 2.6f, fill);
                 break;
             case BACK:
                 path.moveTo(14.5f, 5.5f);

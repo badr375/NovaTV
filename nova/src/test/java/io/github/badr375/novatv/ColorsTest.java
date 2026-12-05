@@ -81,4 +81,15 @@ public class ColorsTest {
             assertTrue(Colors.red(p) <= 2);
         }
     }
+
+    @Test
+    public void blendAndLuminance() {
+        assertEquals(0xFF000000, Colors.blend(0xFF000000, 0xFFFFFFFF, 0f));
+        assertEquals(0xFFFFFFFF, Colors.blend(0xFF000000, 0xFFFFFFFF, 1f));
+        int mid = Colors.blend(0x00000000, 0xFFFFFFFF, 0.5f);
+        assertEquals(128, Colors.alpha(mid), 1);
+        assertEquals(0f, Colors.luminance(0xFF000000), 1e-6f);
+        assertEquals(1f, Colors.luminance(0xFFFFFFFF), 1e-4f);
+        assertTrue("green reads brighter than blue", Colors.luminance(0xFF00FF00) > Colors.luminance(0xFF0000FF));
+    }
 }

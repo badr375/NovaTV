@@ -25,6 +25,25 @@ final class Colors {
         return c & 0xFF;
     }
 
+    /** Straight interpolation of two ARGB colours, t in 0..1. */
+    static int blend(int a, int b, float t) {
+        float u = t < 0 ? 0 : (t > 1 ? 1 : t);
+        return argb(Math.round(alpha(a) + (alpha(b) - alpha(a)) * u),
+                Math.round(red(a) + (red(b) - red(a)) * u),
+                Math.round(green(a) + (green(b) - green(a)) * u),
+                Math.round(blue(a) + (blue(b) - blue(a)) * u));
+    }
+
+    /** Relative luminance 0..1 of an sRGB colour (Rec. 709 weights on linearised channels). */
+    static float luminance(int c) {
+        return (float) (0.2126 * lin(red(c)) + 0.7152 * lin(green(c)) + 0.0722 * lin(blue(c)));
+    }
+
+    private static double lin(int v) {
+        double x = v / 255.0;
+        return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+    }
+
     static int withAlpha(int c, int a) {
         return (clamp255(a) << 24) | (c & 0xFFFFFF);
     }

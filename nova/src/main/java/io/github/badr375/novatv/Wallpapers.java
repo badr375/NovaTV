@@ -1,106 +1,56 @@
 package io.github.badr375.novatv;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
-import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.Shader;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
 /**
- * Wallpapers: built-in gradient scenes rendered in code (no image files in the APK), and the person's own photos.
- * Everything here runs once per wallpaper change, on the background thread; the home screen then draws a single
- * bitmap.
+ * Wallpapers: eight scenes of folded light rendered offline (assets/wallpapers, about 80 KB each; the generator is
+ * nova/tools/make_wallpapers.py) and the person's own photos. Everything here runs on the background thread, once per
+ * change; the Home Screen then draws one bitmap.
  */
 final class Wallpapers {
     private Wallpapers() {
     }
 
-    /** Built-in scenes, in the order the settings show them. */
-    static final List<String> PRESETS = Arrays.asList("aurora", "dusk", "ocean", "graphite", "meadow", "ember");
-    static final String DEFAULT = "aurora";
-
-    /** A built-in scene: a vertical base gradient and three soft glows. */
-    private static final class Scene {
-        final int top;
-        final int bottom;
-        final int[] glow;
-        /** x, y and radius of each glow, as fractions of the width (radius) and of the size (x, y). */
-        final float[] at;
-
-        Scene(int top, int bottom, int[] glow, float[] at) {
-            this.top = top;
-            this.bottom = bottom;
-            this.glow = glow;
-            this.at = at;
-        }
+    static String name(Context c, String id) {
+        if (id.startsWith("file:")) return c.getString(R.string.wallpaper_photo);
+        String n = id.startsWith("wall:") ? id.substring(5) : id;
+        return n.isEmpty() ? n : n.substring(0, 1).toUpperCase(Locale.ROOT) + n.substring(1);
     }
 
-    private static Scene scene(String id) {
-        switch (id) {
-            case "dusk":
-                return new Scene(0xFF2A1408, 0xFF0E0704,
-                        new int[]{0xC0FF8A3D, 0x80C2410C, 0x807C2D12},
-                        new float[]{0.52f, 0.42f, 0.70f, 0.08f, 0.95f, 0.55f, 0.95f, 0.05f, 0.45f});
-            case "ocean":
-                return new Scene(0xFF031B34, 0xFF010A14,
-                        new int[]{0x800EA5E9, 0x991E40AF, 0x5022D3EE},
-                        new float[]{0.28f, 0.18f, 0.62f, 0.92f, 0.70f, 0.66f, 0.60f, 1.05f, 0.48f});
-            case "graphite":
-                return new Scene(0xFF1C1C1E, 0xFF0A0A0B,
-                        new int[]{0x99404044, 0x40636366, 0x802C2C2E},
-                        new float[]{0.25f, 0.15f, 0.75f, 0.88f, 0.55f, 0.55f, 0.50f, 1.05f, 0.60f});
-            case "meadow":
-                return new Scene(0xFF06241B, 0xFF020D09,
-                        new int[]{0x7334D399, 0x4DA3E635, 0x990F766E},
-                        new float[]{0.22f, 0.28f, 0.60f, 0.86f, 0.12f, 0.46f, 0.70f, 0.98f, 0.66f});
-            case "ember":
-                return new Scene(0xFF1A0610, 0xFF08020A,
-                        new int[]{0x8CF43F5E, 0x73FB923C, 0x739333EA},
-                        new float[]{0.18f, 0.22f, 0.58f, 0.82f, 0.38f, 0.52f, 0.55f, 1.02f, 0.62f});
-            case "aurora":
-            default:
-                return new Scene(0xFF0B1026, 0xFF05060F,
-                        new int[]{0x8C1FD1B2, 0x997B5CFF, 0x59FF5CA8},
-                        new float[]{0.18f, 0.12f, 0.66f, 0.86f, 0.30f, 0.62f, 0.55f, 1.02f, 0.56f});
+    /** A built-in scene, decoded at w x h (or a smaller power-of-two reduction for thumbnails). */
+    static Bitmap loadScene(Context c, String name, int w, int h) {
+        try (InputStream in = c.getAssets().open("wallpapers/" + name + ".webp")) {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            o.inMutable = true;
+            int sample = 1;
+            while (1280 / (sample * 2) >= w && 720 / (sample * 2) >= h) sample *= 2;
+            o.inSampleSize = sample;
+            Bitmap b = BitmapFactory.decodeStream(in, null, o);
+            if (b == null) return null;
+            if (b.getWidth() == w && b.getHeight() == h && b.isMutable()) return b;
+            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            new Canvas(out).drawBitmap(b, new Rect(0, 0, b.getWidth(), b.getHeight()), new Rect(0, 0, w, h),
+                    new Paint(Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG));
+            b.recycle();
+            return out;
+        } catch (IOException | OutOfMemoryError e) {
+            return null;
         }
-    }
-
-    /** Human name for a built-in scene id. */
-    static String presetName(String id) {
-        if (id.isEmpty()) return id;
-        return id.substring(0, 1).toUpperCase(Locale.ROOT) + id.substring(1);
-    }
-
-    /** A built-in scene at w x h. Rendered small (half the screen) and drawn scaled up: gradients lose nothing. */
-    static Bitmap renderPreset(String id, int w, int h) {
-        Scene s = scene(PRESETS.contains(id) ? id : DEFAULT);
-        Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(b);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
-        p.setShader(new LinearGradient(0, 0, 0, h, s.top, s.bottom, Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, w, h, p);
-        for (int i = 0; i < s.glow.length; i++) {
-            int color = s.glow[i];
-            float r = s.at[i * 3 + 2] * w;
-            p.setShader(new RadialGradient(s.at[i * 3] * w, s.at[i * 3 + 1] * h, r,
-                    new int[]{color, Colors.withAlpha(color, Colors.alpha(color) / 3), Colors.withAlpha(color, 0)},
-                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
-            c.drawRect(0, 0, w, h, p);
-        }
-        int[] px = new int[w * h];
-        b.getPixels(px, 0, w, 0, 0, w, h);
-        Colors.dither(px, 2);
-        b.setPixels(px, 0, w, 0, 0, w, h);
-        return b;
     }
 
     /**
@@ -135,29 +85,52 @@ final class Wallpapers {
         return out;
     }
 
-    /** Darkens the top (behind the clock) and the bottom (behind the app grid) so white text always reads. */
-    static void bakeScrim(Bitmap b, boolean photo) {
-        int w = b.getWidth(), h = b.getHeight();
-        Canvas c = new Canvas(b);
-        Paint p = new Paint(Paint.DITHER_FLAG);
-        p.setShader(new LinearGradient(0, 0, 0, h * 0.28f, photo ? 0x73000000 : 0x40000000, 0x00000000,
-                Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, w, h * 0.28f, p);
-        p.setShader(new LinearGradient(0, h * 0.45f, 0, h, 0x00000000, photo ? 0x99000000 : 0x66000000,
-                Shader.TileMode.CLAMP));
-        c.drawRect(0, h * 0.45f, w, h, p);
+    /** Average luminance 0..1, from a 16 x 9 reduction: decides a photo's Automatic appearance. */
+    static float luminance(Bitmap b) {
+        Bitmap small = Bitmap.createScaledBitmap(b, 16, 9, true);
+        int[] px = new int[16 * 9];
+        small.getPixels(px, 0, 16, 0, 0, 16, 9);
+        if (small != b) small.recycle();
+        float sum = 0;
+        for (int p : px) sum += Colors.luminance(p);
+        // Perceived brightness: luminance to lightness, roughly.
+        return (float) Math.pow(sum / px.length, 1 / 2.2);
     }
 
     /**
-     * The tiny blurred copy the glass samples from: halved step by step (each step averages 2 x 2 pixels), then
-     * box-blurred. About 80 x 45 pixels for a 720p screen.
+     * Keeps text legible on any wallpaper without a visible band: a gentle darkening at the top (behind the clock) and
+     * bottom (behind the grid) in the dark appearance, a gentle lightening in the light one. Stronger on photos.
      */
-    static Bitmap frost(Bitmap src) {
+    static void bakeScrim(Bitmap b, boolean light, boolean photo) {
+        int w = b.getWidth(), h = b.getHeight();
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.DITHER_FLAG);
+        int tone = light ? 0xFFFFFF : 0x000000;
+        int topA = photo ? (light ? 0x59 : 0x66) : (light ? 0x26 : 0x33);
+        int botA = photo ? (light ? 0x66 : 0x8C) : (light ? 0x26 : 0x4D);
+        p.setShader(new LinearGradient(0, 0, 0, h * 0.3f, Colors.withAlpha(tone, topA), Colors.withAlpha(tone, 0),
+                Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h * 0.3f, p);
+        p.setShader(new LinearGradient(0, h * 0.42f, 0, h, Colors.withAlpha(tone, 0), Colors.withAlpha(tone, botA),
+                Shader.TileMode.CLAMP));
+        c.drawRect(0, h * 0.42f, w, h, p);
+    }
+
+    /**
+     * The tiny blurred copy all glass samples from: halved step by step (each step averages 2 x 2 pixels) down to
+     * width / {@link LookMath#frostDivisor}, then box-blurred. One-time cost per wallpaper or Blur change.
+     */
+    static Bitmap frost(Bitmap src, int blur) {
+        int targetW = Math.max(16, src.getWidth() / LookMath.frostDivisor(blur));
         Bitmap cur = src;
-        int targetW = Math.max(16, src.getWidth() / 16);
         while (cur.getWidth() / 2 >= targetW) {
             Bitmap next = Bitmap.createScaledBitmap(cur, Math.max(1, cur.getWidth() / 2),
                     Math.max(1, cur.getHeight() / 2), true);
+            if (cur != src) cur.recycle();
+            cur = next;
+        }
+        if (cur.getWidth() != targetW) {
+            Bitmap next = Bitmap.createScaledBitmap(cur, targetW, Math.max(1, targetW * src.getHeight() / src.getWidth()), true);
             if (cur != src) cur.recycle();
             cur = next;
         }
@@ -165,14 +138,14 @@ final class Wallpapers {
         int w = cur.getWidth(), h = cur.getHeight();
         int[] px = new int[w * h];
         cur.getPixels(px, 0, w, 0, 0, w, h);
-        Colors.boxBlur(px, w, h, 2, 2);
+        Colors.boxBlur(px, w, h, blur > 30 ? 2 : 1, 2);
         Bitmap out = cur.isMutable() ? cur : cur.copy(Bitmap.Config.ARGB_8888, true);
         out.setPixels(px, 0, w, 0, 0, w, h);
         if (out != cur) cur.recycle();
         return out;
     }
 
-    /** Photos in the wallpapers folder, newest first. Only file types every TV decodes. */
+    /** Pictures in a folder, newest first. Only file types every TV decodes. */
     static List<File> photos(File dir) {
         List<File> out = new ArrayList<>();
         if (dir == null) return out;

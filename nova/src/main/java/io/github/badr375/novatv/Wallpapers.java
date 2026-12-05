@@ -85,6 +85,23 @@ final class Wallpapers {
         return out;
     }
 
+    /** A picture decoded at about the size needed to cover w x h, uncropped (for a focus point). */
+    static Bitmap loadSampled(File file, int w, int h) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getAbsolutePath(), o);
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+        int sample = 1;
+        while (o.outWidth / (sample * 2) >= w && o.outHeight / (sample * 2) >= h) sample *= 2;
+        o = new BitmapFactory.Options();
+        o.inSampleSize = sample;
+        try {
+            return BitmapFactory.decodeFile(file.getAbsolutePath(), o);
+        } catch (OutOfMemoryError e) {
+            return null;
+        }
+    }
+
     /** Average luminance 0..1, from a 16 x 9 reduction: decides a photo's Automatic appearance. */
     static float luminance(Bitmap b) {
         Bitmap small = Bitmap.createScaledBitmap(b, 16, 9, true);

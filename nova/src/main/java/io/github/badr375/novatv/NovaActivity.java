@@ -48,7 +48,7 @@ import java.util.concurrent.Executors;
  * is always predictable; panels (Control Center, Inputs, menus, alerts, Settings) use Android focus. Nothing polls:
  * the clock follows ACTION_TIME_TICK and the network glyph a network callback, only while the screen is visible.
  */
-public final class NovaActivity extends Activity implements SettingsSheet.Host {
+public final class NovaActivity extends Activity {
     private static final String PREFS = "nova";
     private static final String K_DOCK = "dock";
     private static final String K_GRID = "grid";
@@ -57,14 +57,15 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
     private static final String K_ART = "art.";
     private static final int REQ_PHOTO = 7;
     private static final int REQ_ART = 8;
+    private static final int REQ_SHELF = 9;
     private static final long LONG_PRESS_MS = 550;
     private static final long REPEAT_MS = 85;
 
     private static final int OV_CONTROL = 1;
     private static final int OV_INPUTS = 2;
     private static final int OV_MENU = 3;
-    private static final int OV_SHEET = 4;
     private static final int OV_ALERT = 5;
+    private static final int OV_SCREEN = 6;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Look look = Look.get();
@@ -73,25 +74,30 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
 
     private FrameLayout root;
     private Backdrop backdrop;
+    private ShelfView shelfView;
     private HomeBoard board;
-    private TopShelf topShelf;
     private GlassView dockGlass;
     private TextView dockHint;
     private TextView heroTitle;
+    private TextView shelfHint;
     private TextView focusLabel;
-    private LinearLayout clockGroup;
+    private GlassView capsule;
     private TextView timeText;
-    private TextView dateText;
-    private ImageView netIcon;
-    private Glyph netGlyph;
-    private LinearLayout buttonsGroup;
-    private final Control[] statusButtons = new Control[2];
+    private GlassButton ccButton;
+    private ShelfStore shelfStore;
+    private final Map<String, ShelfRenderer.Shelf> shelves = new java.util.LinkedHashMap<>(8, 0.75f, true);
+    private final Set<String> shelvesLoading = new HashSet<>();
+    private String shelfPkg;
+    private int shelfGeneration;
+    private Bitmap wallpaperDeep;
+    private boolean fullScreen;
+    private final List<TextView> clocks = new ArrayList<>();
+    private int statusCount = 1;
 
     private final Map<String, AppCatalog.App> apps = new HashMap<>();
     private final Map<String, TileView> tiles = new HashMap<>();
     private final Map<String, TextView> names = new HashMap<>();
     private final Map<String, Bitmap> art = new HashMap<>();
-    private final Map<String, Bitmap> ambient = new HashMap<>();
     private HomeLayout layout;
     private int loadGeneration;
     private int artGeneration;
@@ -104,9 +110,9 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
     private int gap;
     private int tileW;
     private int tileH;
-    private int heroH;
-    private int dockPad;
-    private int dockH;
+    private int dockY;
+    private int trayPadX;
+    private int trayPadY;
     private int gridTop;
     private int rowPitch;
     private int labelH;
@@ -120,7 +126,6 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
     private ValueAnimator scrollAnim;
 
     private final List<Overlay> overlays = new ArrayList<>();
-    private SettingsSheet sheet;
     private boolean moveMode;
     private List<String> moveDockBefore;
     private List<String> moveGridBefore;
@@ -144,8 +149,12 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         final View scrim;
         final View restore;
         final int kind;
+        final Screen screen;
+        /** Run when Back closes it (an alert's Cancel). */
+        Runnable onBack;
 
         Overlay(View panel, View scrim, View restore, int kind) {
+            this.screen = panel instanceof Screen ? (Screen) panel : null;
             this.panel = panel;
             this.scrim = scrim;
             this.restore = restore;
@@ -202,7 +211,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             Uri data = intent.getData();
             if (data != null && data.getSchemeSpecificPart() != null) {
                 art.remove(data.getSchemeSpecificPart());
-                ambient.remove(data.getSchemeSpecificPart());
+                forgetShelf(data.getSchemeSpecificPart());
             }
             // Installs come in bursts (an update is a remove and an add): reload once it settles.
             main.removeCallbacks(reloadApps);
@@ -217,6 +226,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         worker = Executors.newSingleThreadExecutor();
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         look.load(prefs);
+        shelfStore = new ShelfStore(prefs, artworkDir());
         applyMaterial();
         homeMode = isHomeIntent(getIntent());
         buildViews();
@@ -260,6 +270,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         updateClock();
         updateNetwork();
         watchNetwork(true);
+        updatePanning();
     }
 
     @Override
@@ -269,6 +280,10 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         } catch (IllegalArgumentException ignored) {
         }
         watchNetwork(false);
+        shelfView.setPanning(false);
+        // Phone Upload never outlives the screen it was started from.
+        Overlay o = top();
+        if (o != null && o.screen != null) o.screen.paused();
         main.removeCallbacks(longPress);
         centerDown = false;
         swallowCenterUp = false;
@@ -296,6 +311,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             // Home while already home: back to the top, as tvOS does.
             if (moveMode) endMove(true);
             while (!overlays.isEmpty()) popOverlay(false);
+            setFullScreen(false);
             if (layout != null) {
                 int[] p = GridNav.initial(layout.dock.size(), layout.grid.size());
                 setFocus(p[0], p[1], true, -1);
@@ -359,92 +375,106 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         root.setClipChildren(false);
         backdrop = new Backdrop(this);
         root.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
+        shelfView = new ShelfView(this);
+        root.addView(shelfView, new FrameLayout.LayoutParams(-1, -1));
+
+        // The Top Shelf title, in a condensed display face, and the hint under it.
+        heroTitle = new TextView(this);
+        heroTitle.setTypeface(Ui.anton(this));
+        heroTitle.setTextColor(0xFFFFFFFF);
+        heroTitle.setIncludeFontPadding(false);
+        heroTitle.setLetterSpacing(0.01f);
+        heroTitle.setShadowLayer(18, 0, 2, 0x59000000);
+        root.addView(heroTitle, new FrameLayout.LayoutParams(-2, -2));
+        shelfHint = new TextView(this);
+        shelfHint.setText(R.string.full_screen_hint);
+        shelfHint.setTextColor(0x9EFFFFFF);
+        shelfHint.setGravity(Gravity.CENTER);
+        shelfHint.setShadowLayer(6, 0, 1, 0x80000000);
+        root.addView(shelfHint, new FrameLayout.LayoutParams(-1, -2));
 
         board = new HomeBoard(this);
         root.addView(board, new FrameLayout.LayoutParams(-1, -1));
-
-        topShelf = new TopShelf(this);
-        heroTitle = Ui.text(this, Ui.Style.TITLE1, look.label());
-        dockGlass = new GlassView(this, 24);
-        dockHint = Ui.text(this, Ui.Style.CALLOUT, look.label2());
+        dockGlass = new GlassView(this, 40, true);
+        dockGlass.setElevation(0);
+        dockHint = Ui.text(this, Ui.Style.CALLOUT, 0xB3FFFFFF);
         dockHint.setGravity(Gravity.CENTER);
         dockHint.setText(R.string.dock_empty);
-        focusLabel = Ui.text(this, Ui.Style.CALLOUT, look.label());
+        focusLabel = new TextView(this);
+        focusLabel.setTextColor(0xFFFFFFFF);
         focusLabel.setGravity(Gravity.CENTER);
+        focusLabel.setSingleLine(true);
+        focusLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        focusLabel.setShadowLayer(6, 0, 1, 0x66000000);
         focusLabel.setAlpha(0f);
-        // Board order: Top Shelf at the back, then text and tray; tiles are added later, on top.
-        board.place(topShelf, 0, 0, 1, 1);
-        board.place(heroTitle, 0, 0, 1, 1);
+        // Board order: the tray at the back; tiles are added later, on top; names above them.
         board.place(dockGlass, 0, 0, 1, 1);
         board.place(dockHint, 0, 0, 1, 1);
         board.place(focusLabel, 0, 0, 1, 1);
 
-        clockGroup = new LinearLayout(this);
-        clockGroup.setOrientation(LinearLayout.HORIZONTAL);
-        clockGroup.setGravity(Gravity.CENTER_VERTICAL);
-        dateText = Ui.text(this, Ui.Style.BODY, look.label2());
-        timeText = Ui.text(this, Ui.Style.TITLE3, look.label());
-        // Tabular digits: the time does not shift sideways as it changes.
+        // The status capsule, top right: time and the Control Center button.
+        capsule = new GlassView(this, 17, true);
+        capsule.setTone(0x2BFFFFFF);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setClipChildren(false);
+        timeText = new TextView(this);
+        timeText.setTextColor(0xFFFFFFFF);
+        timeText.setSingleLine(true);
+        timeText.setIncludeFontPadding(false);
         timeText.setFontFeatureSettings("tnum");
-        netGlyph = new Glyph(Glyph.WIFI, look.label2());
-        netIcon = new ImageView(this);
-        netIcon.setImageDrawable(netGlyph);
-        clockGroup.addView(dateText, new LinearLayout.LayoutParams(-2, -2));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
-        tlp.leftMargin = Ui.dp(this, 12);
-        clockGroup.addView(timeText, tlp);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(Ui.dp(this, 17), Ui.dp(this, 17));
-        nlp.leftMargin = Ui.dp(this, 12);
-        clockGroup.addView(netIcon, nlp);
-        root.addView(clockGroup, new FrameLayout.LayoutParams(-2, Ui.dp(this, 40)));
-
-        buttonsGroup = new LinearLayout(this);
-        buttonsGroup.setOrientation(LinearLayout.HORIZONTAL);
-        buttonsGroup.setGravity(Gravity.CENTER_VERTICAL);
-        buttonsGroup.setClipChildren(false);
-        buttonsGroup.setClipToPadding(false);
-        statusButtons[0] = new Control(this, Control.ROUND_GLASS, Glyph.INPUT, getString(R.string.inputs), null);
-        statusButtons[1] = new Control(this, Control.ROUND_GLASS, Glyph.CONTROL,
-                getString(R.string.control_center), null);
-        for (int i = 0; i < statusButtons.length; i++) {
-            statusButtons[i].setFocusable(false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40));
-            if (i > 0) lp.leftMargin = Ui.dp(this, 10);
-            buttonsGroup.addView(statusButtons[i], lp);
-        }
-        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, Ui.dp(this, 40), Gravity.TOP | Gravity.END);
-        blp.topMargin = Ui.dp(this, LookMath.SAFE_TOP);
-        blp.rightMargin = Ui.dp(this, LookMath.SAFE_SIDE);
-        root.addView(buttonsGroup, blp);
+        row.addView(timeText, new LinearLayout.LayoutParams(-2, -2));
+        ccButton = new GlassButton(this, 13);
+        ccButton.glass(false).restFill(0x29FFFFFF).focusScale(1.12f).focusLift(6);
+        ccButton.setFocusable(false);
+        ccButton.setContentDescription(getString(R.string.control_center));
+        Icon ccIcon = new Icon(Icons.CONTROL, 0xFFFFFFFF);
+        ImageView ccImage = new ImageView(this);
+        ccImage.setImageDrawable(ccIcon);
+        ccButton.tint(ccIcon, 0xFFFFFFFF, GlassButton.DARK);
+        ccButton.addView(ccImage, new FrameLayout.LayoutParams(1, 1, Gravity.CENTER));
+        row.addView(ccButton, new LinearLayout.LayoutParams(1, 1));
+        capsule.addView(row, new FrameLayout.LayoutParams(-2, -1));
+        root.addView(capsule, new FrameLayout.LayoutParams(-2, 1));
         applyClockLook();
     }
 
-    /** Clock placement, content and weight; colours of the fixed text. */
+    /** Sizes the fixed text and the capsule in design pixels; clock placement, content and weight. */
     private void applyClockLook() {
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) clockGroup.getLayoutParams();
-        lp.topMargin = Ui.dp(this, LookMath.SAFE_TOP);
+        heroTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Px.f(96));
+        shelfHint.setTypeface(Ui.font(this, Ui.MEDIUM, false));
+        shelfHint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Px.f(13));
+        focusLabel.setTypeface(Ui.font(this, Ui.SEMIBOLD, false));
+        focusLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Px.f(15));
+        int weight = "regular".equals(look.clockWeight) ? Ui.MEDIUM
+                : "semibold".equals(look.clockWeight) ? Ui.SEMIBOLD + 100 : Ui.SEMIBOLD;
+        timeText.setTypeface(Ui.font(this, weight, false));
+        timeText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Px.f(15));
+        timeText.setVisibility("off".equals(look.clockShow) ? View.GONE : View.VISIBLE);
+        LinearLayout.LayoutParams tl = (LinearLayout.LayoutParams) timeText.getLayoutParams();
+        tl.rightMargin = Px.i(10);
+        timeText.setLayoutParams(tl);
+        LinearLayout.LayoutParams cl = (LinearLayout.LayoutParams) ccButton.getLayoutParams();
+        cl.width = Px.i(26);
+        cl.height = Px.i(26);
+        ccButton.setLayoutParams(cl);
+        ccButton.setRadius(Px.f(13));
+        View ccImage = ccButton.getChildAt(0);
+        FrameLayout.LayoutParams il = (FrameLayout.LayoutParams) ccImage.getLayoutParams();
+        il.width = Px.i(15);
+        il.height = Px.i(15);
+        ccImage.setLayoutParams(il);
+        capsule.setRadius(Px.f(17));
+        capsule.setPadding("off".equals(look.clockShow) ? Px.i(4) : Px.i(14), 0, Px.i(4), 0);
         boolean left = "left".equals(look.clockPlace);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) capsule.getLayoutParams();
+        lp.height = Px.i(34);
+        lp.topMargin = Px.i(36);
         lp.gravity = Gravity.TOP | (left ? Gravity.START : Gravity.END);
-        lp.leftMargin = left ? Ui.dp(this, LookMath.SAFE_SIDE) : 0;
-        lp.rightMargin = left ? 0 : Ui.dp(this, LookMath.SAFE_SIDE + 40 + 10 + 40 + 20);
-        clockGroup.setLayoutParams(lp);
-        clockGroup.setVisibility("off".equals(look.clockShow) ? View.GONE : View.VISIBLE);
-        dateText.setVisibility("timedate".equals(look.clockShow) ? View.VISIBLE : View.GONE);
-        int weight = "regular".equals(look.clockWeight) ? Ui.REGULAR
-                : "semibold".equals(look.clockWeight) ? Ui.SEMIBOLD : Ui.MEDIUM;
-        Ui.weight(timeText, weight, Ui.Style.TITLE3.dp);
-        timeText.setTextColor(look.label());
-        dateText.setTextColor(look.label2());
-        netGlyph.setColor(look.label2());
-        heroTitle.setTextColor(look.label());
-        focusLabel.setTextColor(look.label());
-        dockHint.setTextColor(look.label2());
-        for (TextView t : new TextView[]{timeText, dateText, heroTitle, focusLabel, dockHint}) Ui.wallText(t, look.light);
-        for (TextView t : names.values()) {
-            t.setTextColor(look.label());
-            Ui.wallText(t, look.light);
-        }
-        for (Control b : statusButtons) b.applyColors();
+        lp.leftMargin = left ? Px.i(35) : 0;
+        lp.rightMargin = left ? 0 : Px.i(35);
+        capsule.setLayoutParams(lp);
         updateClock();
     }
 
@@ -452,52 +482,58 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         Glass.setMaterial(look.light, LookMath.glassTone(look.transparency, look.light), look.edges);
     }
 
-    /** Recomputes the geometry and places every view. Cheap; called on resize, settings and app changes. */
+    /**
+     * Recomputes the geometry and places every view, in the design pixels of the reference Home Screen ({@link Px}):
+     * tiles 167 x 100 at x 59 + 199n, the Top Row at y 550 in its tray (31, 526, 1218 x 148), the grid peeking at
+     * y 702. Cheap; called on resize, settings and app changes.
+     */
     private void relayout() {
         if (screenW <= 0 || screenH <= 0) return;
-        float d = Ui.density(this);
-        float[] g = LookMath.grid(screenW / d, look.columns, look.tileSize, look.spacing, look.classic());
-        side = Math.round(g[0] * d);
-        tileW = Math.round(g[1] * d);
-        tileH = Math.round(g[2] * d);
-        gap = Math.round(g[3] * d);
-        tileRadius = LookMath.tileRadius(g[2], look.radius) * d;
-        statusH = Ui.dp(this, LookMath.SAFE_TOP + 40 + 16);
-        heroH = look.topShelf ? Math.round(screenH * 0.47f) : statusH;
-        dockPad = Ui.dp(this, 14);
-        dockH = tileH + 2 * dockPad;
-        gridTop = heroH + dockH + Ui.dp(this, 30);
-        labelH = Ui.dp(this, 24);
-        rowPitch = tileH + labelH + Ui.dp(this, 22);
+        Px.setScreenWidth(screenW);
+        float[] g = LookMath.grid(look.columns, look.tileSize, look.spacing, look.classic());
+        side = Px.i(g[0]);
+        tileW = Px.i(g[1]);
+        tileH = Px.i(g[2]);
+        gap = Px.i(g[3]);
+        tileRadius = Px.f(LookMath.tileRadius(g[2], look.radius));
+        trayPadX = Px.i(LookMath.TRAY_PAD_X);
+        trayPadY = Px.i(LookMath.TRAY_PAD_Y);
+        dockY = Px.i(LookMath.dockY(g[2]));
+        gridTop = Px.i(LookMath.gridY());
+        rowPitch = Px.i(LookMath.rowPitch(g[2]));
+        labelH = Px.i(22);
+        statusH = Px.i(70);
         int gridW = screenW - 2 * side;
 
-        board.place(topShelf, 0, 0, screenW, heroH + dockH / 2);
-        topShelf.setVisibility(look.topShelf ? View.VISIBLE : View.GONE);
-        topShelf.setStrength(look.light ? 0.55f : 0.9f);
-        board.place(heroTitle, side, heroH - Ui.dp(this, 74), gridW, Ui.dp(this, 50));
-        heroTitle.setVisibility(look.topShelf ? View.VISIBLE : View.GONE);
-        board.place(dockGlass, side - dockPad, heroH, gridW + 2 * dockPad, dockH);
-        dockGlass.setRadius(LookMath.concentric(tileRadius, dockPad));
+        applyClockLook();
+        FrameLayout.LayoutParams hl = (FrameLayout.LayoutParams) shelfHint.getLayoutParams();
+        hl.topMargin = Px.i(494);
+        shelfHint.setLayoutParams(hl);
+        applyTitle();
+
+        board.place(dockGlass, side - trayPadX, dockY - trayPadY, gridW + 2 * trayPadX, tileH + 2 * trayPadY);
+        dockGlass.setRadius(LookMath.concentric(tileRadius, trayPadY));
+        dockGlass.setTone(look.light ? 0x5CF2F2F7 : 0x4D606064);
         dockGlass.setVisibility("none".equals(look.dock) ? View.INVISIBLE : View.VISIBLE);
         dockGlass.setAlpha("clear".equals(look.dock) ? 0.55f : 1f);
-        board.place(dockHint, side, heroH, gridW, dockH);
+        board.place(dockHint, side, dockY, gridW, tileH);
         board.place(focusLabel, 0, 0, tileW + gap, labelH);
         if (layout != null) {
             placeTiles(false);
             updateBoardHeight();
-            int w = Math.round(tileW * 1.14f);
+            int w = Math.round(tileW * 1.22f);
             if (w != artWidth) {
                 main.removeCallbacks(rebuildArt);
                 main.postDelayed(rebuildArt, 350);
             }
             applyFocus(false, -1);
         }
-        Glass.setFrost(frost, screenW, screenH);
+        refreshShelf(false);
     }
 
     private void updateBoardHeight() {
         int rows = (layout.grid.size() + look.columns - 1) / look.columns;
-        board.setBoardHeight(gridTop + rows * rowPitch + Ui.dp(this, 48));
+        board.setBoardHeight(Math.max(screenH, gridTop + rows * rowPitch + Px.i(100)));
     }
 
     private int tileX(int index) {
@@ -505,7 +541,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
     }
 
     private int tileY(int section, int index) {
-        return section == HomeLayout.DOCK ? heroH + dockPad : gridTop + (index / look.columns) * rowPitch;
+        return section == HomeLayout.DOCK ? dockY : gridTop + (index / look.columns) * rowPitch;
     }
 
     /** Puts every tile (and its name) where the layout says, optionally sliding moved tiles from their old spot. */
@@ -527,14 +563,14 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                 TextView name = names.get(pkg);
                 if (always && s == HomeLayout.GRID) {
                     if (name == null) {
-                        name = Ui.text(this, Ui.Style.CAPTION, look.label());
+                        name = Ui.label(this, 15, Ui.SEMIBOLD, 0xFFFFFFFF);
                         name.setGravity(Gravity.CENTER);
                         AppCatalog.App app = apps.get(pkg);
                         name.setText(app != null ? app.label : pkg);
                         Ui.wallText(name, look.light);
                         names.put(pkg, name);
                     }
-                    board.place(name, x - gap / 2, y + tileH + Ui.dp(this, 8), tileW + gap, labelH);
+                    board.place(name, x - gap / 2, y + tileH + Px.i(16), tileW + gap, labelH);
                     name.setVisibility(View.VISIBLE);
                 } else if (name != null) {
                     name.setVisibility(View.GONE);
@@ -560,7 +596,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
 
     // ------------------------------------------------------------------------------------------- apps
 
-    private void loadApps() {
+    void loadApps() {
         final int gen = ++loadGeneration;
         final Context app = getApplicationContext();
         worker.execute(new Runnable() {
@@ -606,7 +642,6 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                 TextView n = names.remove(pkg);
                 if (n != null) board.removeView(n);
                 art.remove(pkg);
-                ambient.remove(pkg);
             }
         }
         for (String pkg : keep) {
@@ -622,8 +657,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             fSection = at[0];
             fIndex = at[1];
         } else {
-            int[] p = GridNav.clampTo(fSection, fIndex, layout.dock.size(), layout.grid.size(),
-                    statusButtons.length);
+            int[] p = GridNav.clampTo(fSection, fIndex, layout.dock.size(), layout.grid.size(), statusCount);
             fSection = p[0];
             fIndex = p[1];
         }
@@ -631,7 +665,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         refreshArt();
     }
 
-    private File artworkDir() {
+    File artworkDir() {
         File dir = getExternalFilesDir("artwork");
         if (dir == null) dir = new File(getFilesDir(), "artwork");
         if (!dir.exists() && !dir.mkdirs()) return dir;
@@ -646,8 +680,8 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
     private void refreshArt() {
         if (layout == null || tileW <= 0) return;
         final int gen = ++artGeneration;
-        // A little larger than the tile, so it stays sharp at focus scale; tall enough for the 5:3 shape.
-        final int w = Math.round(tileW * 1.14f);
+        // A little larger than the tile, so it stays sharp at the 1.19x focus scale; tall enough for 5:3.
+        final int w = Math.round(tileW * 1.22f);
         final int h = Math.round(w * 0.6f);
         artWidth = w;
         List<String> order = new ArrayList<>(layout.dock);
@@ -665,25 +699,19 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                 public void run() {
                     if (gen != artGeneration) return;
                     Bitmap b;
-                    Bitmap amb;
                     try {
                         b = AppCatalog.art(app, a, w, h, mode, dir);
-                        amb = AppCatalog.ambient(b);
                     } catch (RuntimeException | OutOfMemoryError e) {
                         b = null;
-                        amb = null;
                     }
                     final Bitmap result = b;
-                    final Bitmap shelf = amb;
                     main.post(new Runnable() {
                         @Override
                         public void run() {
                             if (gen != artGeneration || result == null) return;
                             art.put(a.pkg, result);
-                            if (shelf != null) ambient.put(a.pkg, shelf);
                             TileView t = tiles.get(a.pkg);
                             if (t != null) t.setArt(result);
-                            if (a.pkg.equals(focusedPkg()) && fSection == HomeLayout.DOCK) topShelf.show(shelf);
                         }
                     });
                 }
@@ -691,7 +719,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         }
     }
 
-    private Set<String> hidden() {
+    Set<String> hidden() {
         return new HashSet<>(prefs.getStringSet(K_HIDDEN, new HashSet<String>()));
     }
 
@@ -727,71 +755,260 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             t.setFocusedTile(on, animate, direction);
             if (moveMode && !on) t.setWiggle(false);
         }
-        for (int i = 0; i < statusButtons.length; i++) {
-            statusButtons[i].setHighlighted(fSection == GridNav.STATUS && fIndex == i);
-        }
+        ccButton.apply(fSection == GridNav.STATUS ? 1f : 0f);
         AppCatalog.App app = pkg != null ? apps.get(pkg) : null;
         boolean inGrid = fSection == HomeLayout.GRID;
         boolean inDock = fSection == HomeLayout.DOCK;
-        if (inDock && app != null) {
-            heroTitle.setText(moveMode ? getString(R.string.move_hint) : app.label);
-            topShelf.show(ambient.get(pkg));
+        if (inDock && app != null && !app.pkg.equals(shelfPkg)) {
+            shelfPkg = app.pkg;
+            refreshShelf(animate);
+        } else if (shelfPkg == null && !layout.dock.isEmpty()) {
+            shelfPkg = layout.dock.get(0);
+            refreshShelf(animate);
         }
-        if (layout.dock.isEmpty()) heroTitle.setText(R.string.app_name);
-        long fade = look.ms(220);
-        heroTitle.animate().alpha(inGrid ? 0f : 1f).setDuration(fade).setInterpolator(Look.EASE_OUT).start();
+        long fade = look.ms(350);
+        shelfView.setGrid(inGrid, animate);
+        float chrome = inGrid ? 0f : 1f;
+        heroTitle.animate().alpha(chrome).setDuration(fade).start();
+        shelfHint.animate().alpha(inGrid || fullScreen || fSection == GridNav.STATUS || moveMode ? 0f : 1f)
+                .setDuration(fade).start();
 
-        // The name under the focused tile: grid tiles always, Top Row tiles when Top Shelf is off.
-        boolean showName = "focus".equals(look.names) && app != null && (inGrid || (inDock && !look.topShelf));
+        // The name under the focused grid tile (all names when App Names is Always).
+        boolean showName = "focus".equals(look.names) && app != null && inGrid;
         focusLabel.animate().cancel();
-        if (showName || (moveMode && app != null && inGrid)) {
+        if (showName || (moveMode && app != null)) {
             focusLabel.setText(moveMode ? getString(R.string.move_hint) : app.label);
             int col = inDock ? fIndex : fIndex % look.columns;
             int x = tileX(col) - gap / 2;
-            int y = tileY(fSection, fIndex) + tileH + Math.round(tileH * (look.focusScale() - 1f) / 2f)
-                    + Ui.dp(this, 8);
+            int y = tileY(fSection, fIndex) + tileH + Px.i(16);
+            if (moveMode && inDock) y = tileY(fSection, fIndex) - Px.i(40);
             // Moved by translation, not layout: no layout pass on each key press.
             focusLabel.setTranslationX(x);
             focusLabel.setTranslationY(y);
             focusLabel.setAlpha(0f);
-            focusLabel.animate().alpha(1f).setStartDelay(look.ms(70)).setDuration(look.ms(180))
+            focusLabel.animate().alpha(1f).setStartDelay(look.ms(70)).setDuration(look.ms(200))
                     .setInterpolator(Look.EASE_OUT).start();
         } else {
             focusLabel.setAlpha(0f);
         }
         scrollTo(targetScroll(), animate);
+        updatePanning();
     }
 
-    /** Board scroll for the focus: none for the Top Row; for the grid, Top Row under the clock and the row in view. */
+    /** Board offset: none on the Top Row; the reference -486 px in the grid, then a row at a time. */
     private float targetScroll() {
         if (fSection != HomeLayout.GRID) return 0f;
-        int base = -(heroH - statusH);
-        int row = fIndex / look.columns;
-        int rowBottom = gridTop + row * rowPitch + tileH + labelH + base;
-        int visibleBottom = screenH - Ui.dp(this, LookMath.SAFE_TOP);
-        if (rowBottom > visibleBottom) base -= rowBottom - visibleBottom;
-        return base;
+        float tileHd = tileH / Px.scale();
+        return Px.f(LookMath.gridShift(tileHd, fIndex / look.columns));
     }
 
     private void scrollTo(float y, boolean animate) {
         if (scrollAnim != null) scrollAnim.cancel();
+        if (fullScreen) y = Px.f(230);
         if (!animate || board.getTranslationY() == y) {
             board.setTranslationY(y);
             dockGlass.invalidate();
             return;
         }
         scrollAnim = ValueAnimator.ofFloat(board.getTranslationY(), y);
-        scrollAnim.setDuration(look.ms(420));
-        scrollAnim.setInterpolator(Look.SHEET);
+        scrollAnim.setDuration(look.ms(550));
+        scrollAnim.setInterpolator(Look.EASE_OUT);
         scrollAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator a) {
                 board.setTranslationY((float) a.getAnimatedValue());
-                // The glass samples the wallpaper behind it: redraw it as it moves.
+                // The glass samples what is behind it: redraw it as it moves.
                 dockGlass.invalidate();
             }
         });
         scrollAnim.start();
+    }
+
+    /**
+     * Full-screen Top Shelf (Up from the Top Row): the Top Row slides away and only the artwork and its title stay.
+     * Down, Back or OK come back; OK also opens the app.
+     */
+    private void setFullScreen(boolean on) {
+        if (fullScreen == on) return;
+        fullScreen = on;
+        board.animate().alpha(on ? 0f : 1f).setDuration(look.ms(400)).start();
+        applyFocus(true, -1);
+    }
+
+    // ------------------------------------------------------------------------------------- Top Shelf
+
+    /** The Top Shelf title at (42, 34): one line at 96 px or two at 74 px, as in the reference. */
+    private void applyTitle() {
+        String pkg = shelfPkg;
+        AppCatalog.App app = pkg != null ? apps.get(pkg) : null;
+        ShelfStore.Entry e = app != null ? shelfStore.entry(pkg, app.label) : null;
+        String[] lines = e != null && e.showTitle && e.kind != ShelfStore.KIND_WALLPAPER
+                ? ShelfOptions.titleLines(e.title) : new String[0];
+        if (layout != null && layout.dock.isEmpty()) lines = ShelfOptions.titleLines(getString(R.string.app_name));
+        if (moveMode && app != null) lines = new String[0];
+        StringBuilder t = new StringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) t.append('\n');
+            t.append(lines[i]);
+        }
+        float size = Px.f(ShelfOptions.titleSize(lines.length));
+        heroTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size);
+        heroTitle.setLineSpacing(0, 0.92f);
+        // Keep long names within the left two thirds.
+        heroTitle.setMaxWidth(Px.i(760));
+        heroTitle.setText(t);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) heroTitle.getLayoutParams();
+        lp.leftMargin = Px.i(42);
+        lp.topMargin = Px.i("left".equals(look.clockPlace) ? 84 : 34);
+        heroTitle.setLayoutParams(lp);
+    }
+
+    /** Shows the Top Shelf of the focused Top Row app: from the cache, or rendered in the background. */
+    private void refreshShelf(boolean animate) {
+        if (screenW <= 0 || shelfPkg == null) {
+            applyTitle();
+            return;
+        }
+        final AppCatalog.App app = apps.get(shelfPkg);
+        if (app == null) return;
+        final ShelfStore.Entry e = shelfStore.entry(shelfPkg, app.label);
+        applyTitle();
+        if (e.kind == ShelfStore.KIND_WALLPAPER) {
+            shelfView.show(null, 0f, animate);
+            useFrost(null);
+            return;
+        }
+        ShelfRenderer.Shelf cached = shelves.get(e.key());
+        if (cached != null) {
+            shelfView.show(cached, e.dim, animate);
+            useFrost(cached);
+            return;
+        }
+        if (!shelvesLoading.add(e.key())) return;
+        final int gen = ++shelfGeneration;
+        final int w = screenW, h = screenH, blur = look.blur;
+        final Context c = getApplicationContext();
+        worker.execute(new Runnable() {
+            @Override
+            public void run() {
+                ShelfRenderer.Shelf r;
+                try {
+                    r = ShelfRenderer.render(c, e, app, w, h, blur);
+                } catch (RuntimeException | OutOfMemoryError ex) {
+                    r = null;
+                }
+                final ShelfRenderer.Shelf result = r;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        shelvesLoading.remove(e.key());
+                        if (isDestroyed()) return;
+                        if (result != null) {
+                            shelves.put(e.key(), result);
+                            trimShelves();
+                        }
+                        if (gen == shelfGeneration && e.pkg.equals(shelfPkg)) {
+                            shelfView.show(result, e.dim, true);
+                            useFrost(result);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    /** At most four rendered shelves (about 15 MB at 1280 x 720), least recently shown first out. */
+    private void trimShelves() {
+        while (shelves.size() > 4) {
+            String eldest = shelves.keySet().iterator().next();
+            shelves.remove(eldest);
+        }
+    }
+
+    /** Drops an app's rendered Top Shelf after its artwork or settings changed. */
+    void forgetShelf(String pkg) {
+        for (String k : new ArrayList<>(shelves.keySet())) {
+            if (k.startsWith(pkg + "|")) shelves.remove(k);
+        }
+        if (pkg.equals(shelfPkg)) refreshShelf(true);
+    }
+
+    void forgetAllShelves() {
+        shelves.clear();
+        refreshShelf(true);
+    }
+
+    /** The glass samples what is behind it: the Top Shelf image, or the wallpaper. */
+    private void useFrost(ShelfRenderer.Shelf s) {
+        Bitmap f = s != null && s.frost != null ? s.frost : frost;
+        int w = screenW > 0 ? screenW : getResources().getDisplayMetrics().widthPixels;
+        int h = screenH > 0 ? screenH : getResources().getDisplayMetrics().heightPixels;
+        Glass.setFrost(f, w, h);
+    }
+
+    private void updatePanning() {
+        boolean home = overlays.isEmpty() && fSection != HomeLayout.GRID && hasWindowFocus();
+        shelfView.setPanning(home && shelfStore.panning());
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (shelfView != null) updatePanning();
+    }
+
+    /** The blurred, darkened backdrop of the sidebar screens: the Top Shelf, or the wallpaper. */
+    Bitmap screenBackdrop() {
+        ShelfRenderer.Shelf s = shelfView.current();
+        if (s != null && s.deep != null) return s.deep;
+        return wallpaperDeep;
+    }
+
+    /** The sharp Top Shelf image (the Library and Artwork screens show it). */
+    Bitmap shelfImage() {
+        ShelfRenderer.Shelf s = shelfView.current();
+        return s != null ? s.image : wallpaper;
+    }
+
+    ShelfStore shelfStore() {
+        return shelfStore;
+    }
+
+    AppCatalog.App app(String pkg) {
+        return pkg != null ? apps.get(pkg) : null;
+    }
+
+    /** The apps on the Home Screen, Top Row first, in their order. */
+    List<AppCatalog.App> homeApps() {
+        List<AppCatalog.App> out = new ArrayList<>();
+        if (layout == null) return out;
+        for (String pkg : layout.dock) if (apps.get(pkg) != null) out.add(apps.get(pkg));
+        for (String pkg : layout.grid) if (apps.get(pkg) != null) out.add(apps.get(pkg));
+        return out;
+    }
+
+    List<String> dockPackages() {
+        return layout != null ? new ArrayList<>(layout.dock) : new ArrayList<String>();
+    }
+
+    /** An app's tile artwork, if it was built already. */
+    Bitmap tileArt(String pkg) {
+        return art.get(pkg);
+    }
+
+    void launch(AppCatalog.App app) {
+        if (!SystemActions.launch(this, app)) {
+            showToast(getString(R.string.app_unavailable, app.label));
+            loadApps();
+        }
+    }
+
+    int screenWidth() {
+        return screenW;
+    }
+
+    int screenHeight() {
+        return screenH;
     }
 
     // ------------------------------------------------------------------------------------------- keys
@@ -812,6 +1029,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             }
         }
         if (!overlays.isEmpty()) {
+            if (screenKey(e)) return true;
             if (isBack(code)) {
                 if (up) onOverlayBack();
                 return true;
@@ -888,8 +1106,26 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             applyFocus(true, -1);
             return;
         }
+        if (fullScreen) {
+            if (dir == GridNav.DOWN) setFullScreen(false);
+            else if (dir == GridNav.UP) {
+                fullScreen = false;
+                board.animate().alpha(1f).setDuration(look.ms(300)).start();
+                setFocus(GridNav.STATUS, 0, true, dir);
+            }
+            return;
+        }
+        if (fSection == HomeLayout.DOCK && dir == GridNav.UP) {
+            // Up from the Top Row: the Top Shelf full screen, as tvOS does; Up again reaches Control Center.
+            setFullScreen(true);
+            return;
+        }
+        if (fSection == HomeLayout.DOCK && dir == GridNav.LEFT && fIndex == 0) {
+            showScreen(new LibraryScreen(this));
+            return;
+        }
         int[] p = GridNav.move(fSection, fIndex, dir, layout.dock.size(), layout.grid.size(), look.columns,
-                statusButtons.length, dockMemory);
+                statusCount, dockMemory);
         if (p[0] != fSection || p[1] != fIndex) setFocus(p[0], p[1], true, dir);
     }
 
@@ -899,8 +1135,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             return;
         }
         if (fSection == GridNav.STATUS) {
-            if (fIndex == 0) showInputs();
-            else showControlCenter();
+            showControlCenter();
             return;
         }
         String pkg = focusedPkg();
@@ -929,6 +1164,10 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             endMove(false);
             return;
         }
+        if (fullScreen) {
+            setFullScreen(false);
+            return;
+        }
         if (fSection == HomeLayout.GRID || fSection == GridNav.STATUS) {
             int[] p = GridNav.initial(layout.dock.size(), layout.grid.size());
             int index = p[0] == HomeLayout.DOCK ? Math.min(dockMemory, layout.dock.size() - 1) : p[1];
@@ -949,6 +1188,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         moveDockBefore = new ArrayList<>(layout.dock);
         moveGridBefore = new ArrayList<>(layout.grid);
         moveMode = true;
+        fullScreen = false;
         fSection = at[0];
         fIndex = at[1];
         TileView t = tiles.get(pkg);
@@ -993,16 +1233,21 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                              float pivotY) {
         View focused = getCurrentFocus();
         View scrim = new View(this);
-        scrim.setBackgroundColor(look.scrim(kind == OV_ALERT));
+        int veil = kind == OV_CONTROL ? 0x52000000 : kind == OV_MENU ? 0x33000000 : kind == OV_SCREEN ? 0
+                : kind == OV_ALERT ? 0x73000000 : look.scrim(false);
+        scrim.setBackgroundColor(veil);
         scrim.setAlpha(0f);
         root.addView(scrim, new FrameLayout.LayoutParams(-1, -1));
         scrim.animate().alpha(1f).setDuration(look.ms(200)).start();
         root.addView(panel, lp);
         overlays.add(new Overlay(panel, scrim, focused, kind));
         panel.setAlpha(0f);
-        if (kind == OV_SHEET) {
-            panel.setTranslationX(Ui.dp(this, 48));
-            panel.animate().alpha(1f).translationX(0).setDuration(look.ms(340)).setInterpolator(Look.SHEET).start();
+        if (kind == OV_CONTROL) capsule.animate().alpha(0f).setDuration(look.ms(150)).start();
+        if (kind == OV_SCREEN) {
+            panel.setScaleX(1.03f);
+            panel.setScaleY(1.03f);
+            panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(look.ms(320)).setInterpolator(Look.SHEET)
+                    .start();
         } else {
             float start = kind == OV_ALERT ? 1.08f : 0.9f;
             panel.setScaleX(start);
@@ -1015,6 +1260,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                     .setInterpolator(Look.SHEET).start();
         }
         if (first != null) first.requestFocus();
+        updatePanning();
     }
 
     private void popOverlay(boolean animate) {
@@ -1022,9 +1268,10 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         final Overlay o = overlays.remove(overlays.size() - 1);
         View f = o.panel.findFocus();
         if (f != null) f.clearFocus();
-        if (o.kind == OV_SHEET) sheet = null;
+        if (o.screen != null) o.screen.closed();
+        if (o.kind == OV_CONTROL) capsule.animate().alpha(1f).setDuration(look.ms(200)).start();
         if (animate) {
-            Exit.out(o.panel, o.kind == OV_SHEET, look, new Runnable() {
+            Exit.out(o.panel, o.kind == OV_SCREEN, look, new Runnable() {
                 @Override
                 public void run() {
                     root.removeView(o.panel);
@@ -1040,7 +1287,10 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             root.removeView(o.panel);
             root.removeView(o.scrim);
         }
+        Overlay below = top();
+        if (below != null && below.screen != null) below.screen.resumed();
         if (o.restore != null && o.restore.isAttachedToWindow()) o.restore.requestFocus();
+        updatePanning();
     }
 
     private Overlay top() {
@@ -1050,13 +1300,34 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
     private void onOverlayBack() {
         Overlay o = top();
         if (o == null) return;
-        if (o.kind == OV_SHEET && sheet != null && sheet.back()) return;
+        if (o.screen != null && o.screen.back()) return;
+        Runnable cancel = o.onBack;
         popOverlay(true);
+        if (cancel != null) cancel.run();
     }
 
     /** Closes every panel; used before opening an app or another screen. */
     private void closeAll() {
         while (!overlays.isEmpty()) popOverlay(true);
+    }
+
+    /** Opens a full-screen sidebar screen (Settings, Artwork, Import, Movie Search, Library) on top. */
+    void showScreen(Screen screen) {
+        if (screenW <= 0) return;
+        View first = screen.build();
+        pushOverlay(screen, new FrameLayout.LayoutParams(-1, -1), first, OV_SCREEN, -1, -1);
+    }
+
+    /** Closes the top screen (Done). */
+    void closeScreen() {
+        Overlay o = top();
+        if (o != null && o.screen != null) popOverlay(true);
+    }
+
+    /** Key events for the top screen first (sliders, the full-screen keyboard), then Android focus. */
+    private boolean screenKey(KeyEvent e) {
+        Overlay o = top();
+        return o != null && o.screen != null && o.screen.key(e);
     }
 
     private GlassView panel(float radiusDp, float padDp) {
@@ -1094,103 +1365,186 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         return new float[]{loc[0] + v.getWidth() * v.getScaleX() / 2f, loc[1] + v.getHeight() * v.getScaleY() / 2f};
     }
 
+    /** A view at design-pixel coordinates in a FrameLayout. */
+    static FrameLayout.LayoutParams px(float x, float y, float w, float h) {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Px.i(w), Px.i(h));
+        lp.leftMargin = Px.i(x);
+        lp.topMargin = Px.i(y);
+        return lp;
+    }
+
     /**
-     * Control Center, after tvOS 26's: one glass panel at the top right. A large Inputs platter, then Network,
-     * Bluetooth, Picture and Sound, then round shortcuts. Only what this TV offers appears (HIG: hide, don't dim).
+     * Control Center, as in the approved design: the time, Wi-Fi and a white Control Center badge at the top right;
+     * under it a tall Inputs button, Wi-Fi, Bluetooth, Sound and Picture capsules, and a row of round buttons (Search,
+     * Accessibility, Screen Saver, NovaTV Settings). Each capsule opens the TV's own settings for it.
      */
     private void showControlCenter() {
-        final GlassView p = panel(34, 14);
-        FrameLayout grid = new FrameLayout(this);
-        grid.setClipChildren(false);
-        grid.setClipToPadding(false);
-        float unit = 168, g = 12;
+        FrameLayout cc = new FrameLayout(this);
+        cc.setClipChildren(false);
+        cc.setClipToPadding(false);
+        final float x0 = 927, w = 320;
 
-        Control inputs = new Control(this, Control.TILE, Glyph.INPUT, getString(R.string.inputs),
-                getString(R.string.inputs_sub));
+        LinearLayout status = new LinearLayout(this);
+        status.setOrientation(LinearLayout.HORIZONTAL);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        TextView time = Ui.label(this, 22, Ui.SEMIBOLD, 0xFFFFFFFF);
+        time.setLetterSpacing(-0.01f);
+        time.setFontFeatureSettings("tnum");
+        time.setShadowLayer(8, 0, 1, 0x4D000000);
+        time.setText(timeText.getText());
+        status.addView(time, new LinearLayout.LayoutParams(0, -2, 1f));
+        int net = SystemActions.network(this);
+        ImageView wifi = new ImageView(this);
+        wifi.setImageDrawable(new Icon(net == 2 ? Icons.ETHERNET : net == 0 ? Icons.OFFLINE : Icons.WIFI, 0xFFFFFFFF));
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(Px.i(22), Px.i(22));
+        wl.rightMargin = Px.i(18);
+        status.addView(wifi, wl);
+        IconCircle badge = new IconCircle(this, Icons.CONTROL, 0xFFFFFFFF, 0xFFFFFFFF, GlassButton.DARK,
+                GlassButton.DARK);
+        badge.setIconFraction(22f / 42f);
+        badge.setElevation(Px.f(8));
+        status.addView(badge, new LinearLayout.LayoutParams(Px.i(42), Px.i(42)));
+        cc.addView(status, px(x0, 35, w, 42));
+
+        GlassButton inputs = ccButton(42);
+        LinearLayout ic = new LinearLayout(this);
+        ic.setOrientation(LinearLayout.VERTICAL);
+        ic.setGravity(Gravity.CENTER);
+        ImageView inputsIcon = new ImageView(this);
+        Icon ii = new Icon(Icons.INPUTS, 0xFFFFFFFF);
+        inputsIcon.setImageDrawable(ii);
+        inputs.tint(ii, 0xFFFFFFFF, GlassButton.DARK);
+        ic.addView(inputsIcon, new LinearLayout.LayoutParams(Px.i(64), Px.i(64)));
+        TextView il = Ui.label(this, 17, Ui.SEMIBOLD, 0xFFFFFFFF);
+        il.setText(R.string.inputs);
+        inputs.tint(il, 0xFFFFFFFF, GlassButton.DARK);
+        LinearLayout.LayoutParams ill = new LinearLayout.LayoutParams(-2, -2);
+        ill.topMargin = Px.i(12);
+        ic.addView(il, ill);
+        inputs.addView(ic, new FrameLayout.LayoutParams(-1, -1));
+        inputs.setContentDescription(getString(R.string.inputs));
         inputs.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showInputs();
             }
         });
-        grid.addView(inputs, at(0, 0, unit, unit));
+        float half = (w - 12) / 2f;
+        cc.addView(inputs, px(x0, 93, half, 154));
 
-        List<Control> pills = new ArrayList<>();
-        int net = SystemActions.network(this);
-        int netIconKind = net == 2 ? Glyph.ETHERNET : net == 0 ? Glyph.OFFLINE : Glyph.WIFI;
-        int netState = net == 1 ? R.string.net_wifi : net == 2 ? R.string.net_ethernet
+        int netState = net == 1 ? R.string.net_connected : net == 2 ? R.string.net_ethernet
                 : net == 3 ? R.string.net_connected : R.string.net_offline;
-        addPill(pills, netIconKind, getString(R.string.network), getString(netState), SystemActions.wifi());
-        addPill(pills, Glyph.BLUETOOTH, getString(R.string.bluetooth), getString(R.string.bluetooth_sub),
+        GlassButton wifiPill = pill(net == 2 ? Icons.ETHERNET : net == 0 ? Icons.OFFLINE : Icons.WIFI,
+                net == 0 ? 0xFFFFFFFF : 0xFF2F8BFF, false, getString(net == 2 ? R.string.ethernet : R.string.wifi),
+                getString(netState), SystemActions.wifi());
+        cc.addView(wifiPill, px(x0 + half + 12, 93, half, 70));
+        String bt = SystemActions.bluetoothState(this);
+        GlassButton btPill = pill(Icons.BLUETOOTH, 0xFFFFFFFF, true, getString(R.string.bluetooth), bt,
                 SystemActions.bluetooth());
-        addPill(pills, Glyph.DISPLAY, getString(R.string.picture), null, SystemActions.display());
-        addPill(pills, Glyph.SOUND, getString(R.string.sound), null, SystemActions.sound());
-        float[][] slots = {{unit + g, 0, unit, (unit - g) / 2}, {unit + g, (unit + g) / 2, unit, (unit - g) / 2},
-                {0, unit + g, unit, 62}, {unit + g, unit + g, unit, 62}};
-        float y = unit + g;
-        for (int i = 0; i < pills.size() && i < slots.length; i++) {
-            float[] s = slots[i];
-            grid.addView(pills.get(i), at(s[0], s[1], s[2], s[3]));
-            if (i >= 2) y = unit + g + 62 + g;
-        }
+        cc.addView(btPill, px(x0 + half + 12, 177, half, 70));
+        GlassButton sound = pill(Icons.SOUND, 0xFFFFFFFF, false, getString(R.string.sound),
+                SystemActions.soundOutput(this), SystemActions.sound());
+        cc.addView(sound, px(x0, 261, half, 70));
+        GlassButton picture = pill(Icons.PICTURE, 0xFFFFFFFF, false, getString(R.string.picture),
+                SystemActions.pictureMode(this), SystemActions.display());
+        cc.addView(picture, px(x0 + half + 12, 261, half, 70));
 
-        List<Control> rounds = new ArrayList<>();
-        addRound(rounds, Glyph.SETTINGS, getString(R.string.tv_settings), SystemActions.settings());
-        addRound(rounds, Glyph.HOME, getString(R.string.google_tv), SystemActions.stockHome(this));
-        addRound(rounds, Glyph.APPS, getString(R.string.manage_apps), SystemActions.apps());
-        Control nova = new Control(this, Control.ROUND, Glyph.PALETTE, getString(R.string.nova_settings), null);
-        nova.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                popOverlay(false);
-                showSettings();
-            }
-        });
-        rounds.add(nova);
-        float width = 2 * unit + g;
-        float size = 66;
-        float space = rounds.size() > 1 ? (width - rounds.size() * size) / (rounds.size() - 1) : 0;
-        final TextView caption = Ui.text(this, Ui.Style.CAPTION, look.label2());
-        caption.setGravity(Gravity.CENTER);
-        for (int i = 0; i < rounds.size(); i++) {
-            final Control b = rounds.get(i);
-            grid.addView(b, at(i * (size + space), y, size, size));
-            b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+        String[][] icons = {Icons.SEARCH, Icons.ACCESSIBILITY, Icons.MOON, Icons.SLIDERS};
+        int[] names = {R.string.search, R.string.accessibility, R.string.screen_saver, R.string.nova_settings};
+        float step = (w - 4 * 70) / 3f;
+        for (int i = 0; i < 4; i++) {
+            final int which = i;
+            GlassButton round = ccButton(35);
+            ImageView iv = new ImageView(this);
+            Icon icon = new Icon(icons[i], 0xFFFFFFFF);
+            iv.setImageDrawable(icon);
+            round.tint(icon, 0xFFFFFFFF, GlassButton.DARK);
+            round.addView(iv, new FrameLayout.LayoutParams(Px.i(i == 2 ? 28 : 30), Px.i(i == 2 ? 28 : 30),
+                    Gravity.CENTER));
+            round.setContentDescription(getString(names[i]));
+            round.setOnClickListener(new View.OnClickListener() {
                 @Override
-                public void onFocusChange(View v, boolean has) {
-                    b.setHighlighted(has);
-                    if (has) caption.setText(b.getContentDescription());
+                public void onClick(View v) {
+                    if (which == 3) {
+                        popOverlay(false);
+                        showSettings();
+                        return;
+                    }
+                    boolean ok = which == 0 ? SystemActions.search(NovaActivity.this)
+                            : which == 1 ? SystemActions.start(NovaActivity.this, SystemActions.accessibility())
+                            : SystemActions.screenSaver(NovaActivity.this);
+                    if (ok) closeAll();
+                    else showToast(getString(R.string.not_on_this_tv));
                 }
             });
+            cc.addView(round, px(x0 + i * (70 + step), 345, 70, 70));
         }
-        caption.setText(rounds.get(0).getContentDescription());
-        grid.addView(caption, at(0, y + size + 10, width, 18));
-        p.addView(grid, new FrameLayout.LayoutParams(Ui.dp(this, width), Ui.dp(this, y + size + 30)));
 
-        int w = Ui.dp(this, width + 28);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, -2, Gravity.TOP | Gravity.START);
-        lp.topMargin = Ui.dp(this, LookMath.SAFE_TOP + 40 + 14);
-        lp.leftMargin = screenW - Ui.dp(this, LookMath.SAFE_SIDE) - w;
-        float[] from = center(statusButtons[1]);
-        pushOverlay(p, lp, inputs, OV_CONTROL, from[0], from[1]);
+        float[] from = center(ccButton);
+        cc.setPivotX(from[0]);
+        cc.setPivotY(from[1]);
+        pushOverlay(cc, new FrameLayout.LayoutParams(-1, -1), inputs, OV_CONTROL, -1, -1);
     }
 
-    private void addPill(List<Control> into, int icon, String title, String subtitle, Intent intent) {
-        if (intent == null || !SystemActions.resolves(this, intent)) return;
-        Control c = new Control(this, Control.PILL, icon, title, subtitle);
-        act(c, intent);
-        into.add(c);
+    /** A glass control of Control Center: frosted at rest, white with dark content when focused. */
+    private GlassButton ccButton(float radius) {
+        GlassButton b = new GlassButton(this, Px.f(radius));
+        b.setTone(0x2BFFFFFF);
+        b.focusScale(1.06f).focusLift(16);
+        return b;
     }
 
-    private void addRound(List<Control> into, int icon, String title, Intent intent) {
-        if (intent == null || !SystemActions.resolves(this, intent)) return;
-        Control c = new Control(this, Control.ROUND, icon, title, null);
-        act(c, intent);
-        into.add(c);
+    /** A Control Center capsule: icon, then a name over its state ("Wi-Fi / Connected"). */
+    private GlassButton pill(String[] iconSpec, int iconColor, boolean badge, String title, String state,
+                             final Intent intent) {
+        GlassButton b = ccButton(35);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Px.i(badge ? 16 : 14), 0, Px.i(10), 0);
+        if (badge) {
+            IconCircle c = new IconCircle(this, iconSpec, 0x3DFFFFFF, 0x24000000, 0xFFFFFFFF, GlassButton.DARK);
+            c.setIconFraction(18f / 32f);
+            b.addTint(c);
+            row.addView(c, new LinearLayout.LayoutParams(Px.i(32), Px.i(32)));
+        } else {
+            ImageView iv = new ImageView(this);
+            Icon icon = new Icon(iconSpec, iconColor);
+            iv.setImageDrawable(icon);
+            if (iconColor == 0xFFFFFFFF) b.tint(icon, 0xFFFFFFFF, GlassButton.DARK);
+            row.addView(iv, new LinearLayout.LayoutParams(Px.i(32), Px.i(32)));
+        }
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        TextView t = Ui.label(this, 17, Ui.SEMIBOLD, 0xFFFFFFFF);
+        t.setText(title);
+        b.tint(t, 0xFFFFFFFF, GlassButton.DARK);
+        text.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        if (state != null && !state.isEmpty()) {
+            TextView st = Ui.label(this, 17, Ui.SEMIBOLD, 0x9EFFFFFF);
+            st.setText(state);
+            b.tint(st, 0x9EFFFFFF, 0x9E1D1D1F);
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-2, -2);
+            sl.topMargin = Px.i(3);
+            text.addView(st, sl);
+        }
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(0, -2, 1f);
+        tl.leftMargin = Px.i(12);
+        row.addView(text, tl);
+        b.addView(row, new FrameLayout.LayoutParams(-1, -1));
+        b.setContentDescription(title);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (intent != null && SystemActions.start(NovaActivity.this, new Intent(intent))) closeAll();
+                else showToast(getString(R.string.not_on_this_tv));
+            }
+        });
+        return b;
     }
 
     /** HDMI and AV inputs with their connection state, then Live TV. */
-    private void showInputs() {
+    void showInputs() {
         final GlassView p = panel(30, 12);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -1247,11 +1601,11 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(col, new FrameLayout.LayoutParams(-1, -2));
         p.addView(scroll, new FrameLayout.LayoutParams(-1, -2));
-        int w = Ui.dp(this, 360);
+        int w = Px.i(360);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, -2, Gravity.TOP | Gravity.START);
-        lp.topMargin = Ui.dp(this, LookMath.SAFE_TOP + 40 + 14);
-        lp.leftMargin = screenW - Ui.dp(this, LookMath.SAFE_SIDE) - w;
-        float[] from = center(statusButtons[0]);
+        lp.topMargin = Px.i(93);
+        lp.leftMargin = Px.i(1247) - w;
+        float[] from = center(ccButton);
         pushOverlay(p, lp, first, OV_INPUTS, from[0], from[1]);
     }
 
@@ -1262,14 +1616,18 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
     }
 
     /**
-     * The context menu of a tile, beside it: Open, Move, Top Row, Artwork, App Info, Hide. Unavailable items are
-     * hidden, not dimmed (HIG). {@code artwork} shows the one-level Artwork submenu instead.
+     * The context menu of a tile, as in the approved design: a glass menu centred over the tile, above a Top Row tile
+     * and below a grid tile. Top Shelf Artwork, Move, Hide from Home, App Info, then Add to or Remove from Top Row and
+     * Tile Artwork. {@code artwork} shows the one-level Tile Artwork submenu instead.
      */
     private void showTileMenu(final String pkg, boolean artwork) {
         final AppCatalog.App app = apps.get(pkg);
         TileView tile = tiles.get(pkg);
         if (app == null || tile == null) return;
-        final GlassView p = panel(24, 8);
+        GlassView p = new GlassView(this, 26, true);
+        p.setTone(0x2BFFFFFF);
+        p.setPadding(Px.i(8), Px.i(8), Px.i(8), Px.i(8));
+        p.setElevation(Px.f(18));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setClipChildren(false);
@@ -1278,16 +1636,16 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         if (artwork) {
             first = artworkItems(col, pkg);
         } else {
-            Control open = menuItem(col, R.string.open, Glyph.PLAY);
-            open.setOnClickListener(new View.OnClickListener() {
+            GlassButton shelf = menuItem(col, getString(R.string.top_shelf_artwork), Icons.ARTWORK);
+            shelf.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     closeAll();
-                    onSelect();
+                    showScreen(new ArtworkScreen(NovaActivity.this, app));
                 }
             });
-            first = open;
-            Control move = menuItem(col, R.string.move, Glyph.MOVE);
+            first = shelf;
+            GlassButton move = menuItem(col, getString(R.string.move), Icons.MOVE);
             move.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -1295,9 +1653,32 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                     startMove(pkg);
                 }
             });
+            GlassButton hide = menuItem(col, getString(R.string.hide), Icons.HIDE);
+            hide.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    closeAll();
+                    Set<String> h = hidden();
+                    h.add(pkg);
+                    prefs.edit().putStringSet(K_HIDDEN, h).apply();
+                    showToast(getString(R.string.hidden_toast, app.label));
+                    loadApps();
+                }
+            });
+            final Intent info = SystemActions.appInfo(pkg);
+            if (SystemActions.resolves(this, info)) {
+                GlassButton infoRow = menuItem(col, getString(R.string.app_info), Icons.INFO);
+                infoRow.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (SystemActions.start(NovaActivity.this, new Intent(info))) closeAll();
+                        else showToast(getString(R.string.not_on_this_tv));
+                    }
+                });
+            }
             final boolean inDock = layout.dock.contains(pkg);
             if (inDock || !layout.dockFull()) {
-                Control pin = menuItem(col, inDock ? R.string.unpin : R.string.pin, Glyph.STAR);
+                GlassButton pin = menuItem(col, getString(inDock ? R.string.unpin : R.string.pin), Icons.PIN);
                 pin.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -1318,7 +1699,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                     }
                 });
             }
-            Control art = menuItem(col, R.string.artwork, Glyph.PHOTO);
+            GlassButton art = menuItem(col, getString(R.string.tile_artwork), Icons.GRID);
             art.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -1326,84 +1707,79 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                     showTileMenu(pkg, true);
                 }
             });
-            Intent info = SystemActions.appInfo(pkg);
-            if (SystemActions.resolves(this, info)) {
-                Control infoRow = menuItem(col, R.string.app_info, Glyph.INFO);
-                act(infoRow, info);
-            }
-            Control hide = menuItem(col, R.string.hide, Glyph.HIDE);
-            hide.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    closeAll();
-                    Set<String> h = hidden();
-                    h.add(pkg);
-                    prefs.edit().putStringSet(K_HIDDEN, h).apply();
-                    showToast(getString(R.string.hidden_toast, app.label));
-                    loadApps();
-                }
-            });
         }
         p.addView(col, new FrameLayout.LayoutParams(-1, -2));
 
-        int w = Ui.dp(this, 270);
+        int w = Px.i(300);
         int[] loc = new int[2];
         tile.getLocationInWindow(loc);
         float scale = tile.getScaleX();
-        int tileRight = loc[0] + Math.round(tile.getWidth() * scale);
-        boolean right = tileRight + Ui.dp(this, 22) + w <= screenW - Ui.dp(this, LookMath.SAFE_SIDE);
-        int x = right ? tileRight + Ui.dp(this, 22) : loc[0] - Ui.dp(this, 22) - w;
-        x = Math.max(Ui.dp(this, LookMath.SAFE_SIDE), x);
+        float cx = loc[0] + tile.getWidth() * scale / 2f;
+        int x = Math.round(cx - w / 2f);
+        x = Math.max(Px.i(31), Math.min(screenW - Px.i(31) - w, x));
         int items = col.getChildCount();
-        int panelH = Ui.dp(this, 16 + items * 50);
-        int y = Math.max(Ui.dp(this, LookMath.SAFE_TOP),
-                Math.min(loc[1] - Ui.dp(this, 8), screenH - panelH - Ui.dp(this, LookMath.SAFE_TOP)));
+        int panelH = Px.i(16 + items * 50);
+        boolean above = fSection == HomeLayout.DOCK;
+        int tileTop = loc[1], tileBottom = loc[1] + Math.round(tile.getHeight() * scale);
+        int y = above ? tileTop - Px.i(20) - panelH : tileBottom + Px.i(24);
+        y = Math.max(Px.i(24), Math.min(screenH - panelH - Px.i(24), y));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, -2, Gravity.TOP | Gravity.START);
         lp.leftMargin = x;
         lp.topMargin = y;
-        pushOverlay(p, lp, first, OV_MENU, right ? x : x + w, loc[1] + tile.getHeight() * scale / 2f);
+        pushOverlay(p, lp, first, OV_MENU, cx, above ? tileTop : tileBottom);
     }
 
-    private Control menuItem(LinearLayout col, int text, int icon) {
-        return menuItem(col, getString(text), icon);
-    }
-
-    private Control menuItem(LinearLayout col, CharSequence text, int icon) {
-        Control r = new Control(this, Control.ROW, icon, text, null);
-        r.setRadius(Ui.dp(this, 16));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Ui.dp(this, 46));
-        lp.bottomMargin = Ui.dp(this, 4);
+    /** A menu item of the design: 48 px, its name on the left and its icon on the right. */
+    private GlassButton menuItem(LinearLayout col, CharSequence text, String[] icon) {
+        GlassButton r = new GlassButton(this, Px.f(18));
+        r.glass(false).focusScale(1.02f).focusLift(0);
+        TextView t = Ui.label(this, 17, Ui.SEMIBOLD, 0xFFFFFFFF);
+        t.setText(text);
+        r.tint(t, 0xFFFFFFFF, GlassButton.DARK);
+        FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(-1, -1);
+        tl.leftMargin = Px.i(18);
+        tl.rightMargin = Px.i(48);
+        r.addView(t, tl);
+        if (icon != null) {
+            ImageView iv = new ImageView(this);
+            Icon ic = new Icon(icon, 0xFFFFFFFF);
+            iv.setImageDrawable(ic);
+            r.tint(ic, 0xFFFFFFFF, GlassButton.DARK);
+            FrameLayout.LayoutParams il = new FrameLayout.LayoutParams(Px.i(20), Px.i(20),
+                    Gravity.END | Gravity.CENTER_VERTICAL);
+            il.rightMargin = Px.i(18);
+            r.addView(iv, il);
+        }
+        r.setContentDescription(text);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Px.i(48));
+        if (col.getChildCount() > 0) lp.topMargin = Px.i(2);
         col.addView(r, lp);
         return r;
     }
 
-    /** Artwork: Automatic (the TV banner), App Icon, pictures in the artwork folder, or one chosen on the TV. */
+    /** Tile Artwork: Automatic (the TV banner), App Icon, pictures in the artwork folder, or one chosen on the TV. */
     private View artworkItems(LinearLayout col, final String pkg) {
         String mode = artMode(pkg);
-        final List<Control> items = new ArrayList<>();
-        Control auto = menuItem(col, R.string.artwork_auto, 0);
-        auto.setChecked(AppCatalog.ART_AUTO.equals(mode));
+        GlassButton auto = menuItem(col, getString(R.string.artwork_auto),
+                AppCatalog.ART_AUTO.equals(mode) ? Icons.CHECK : null);
         auto.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 setArtMode(pkg, AppCatalog.ART_AUTO);
             }
         });
-        items.add(auto);
-        Control icon = menuItem(col, R.string.artwork_icon, 0);
-        icon.setChecked(AppCatalog.ART_ICON.equals(mode));
+        GlassButton icon = menuItem(col, getString(R.string.artwork_icon),
+                AppCatalog.ART_ICON.equals(mode) ? Icons.CHECK : null);
         icon.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 setArtMode(pkg, AppCatalog.ART_ICON);
             }
         });
-        items.add(icon);
         List<File> pictures = Wallpapers.photos(artworkDir());
-        for (int i = 0; i < pictures.size() && i < 6; i++) {
+        for (int i = 0; i < pictures.size() && i < 5; i++) {
             final String id = "file:" + pictures.get(i).getName();
-            Control pic = menuItem(col, pictures.get(i).getName(), 0);
-            pic.setChecked(id.equals(mode));
+            GlassButton pic = menuItem(col, pictures.get(i).getName(), id.equals(mode) ? Icons.CHECK : null);
             pic.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -1412,7 +1788,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
             });
         }
         if (canPickPhoto()) {
-            Control choose = menuItem(col, R.string.artwork_choose, Glyph.PHOTO);
+            GlassButton choose = menuItem(col, getString(R.string.artwork_choose), Icons.ARTWORK);
             choose.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -1429,44 +1805,30 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         return auto;
     }
 
-    private void setArtMode(String pkg, String mode) {
+    void setArtMode(String pkg, String mode) {
         prefs.edit().putString(K_ART + pkg, mode).apply();
         art.remove(pkg);
-        ambient.remove(pkg);
+        forgetShelf(pkg);
         closeAll();
         refreshArt();
     }
 
-    /** An alert, in Apple's form: title, short message, stacked buttons, the action on top and Cancel last. */
-    @Override
+    /**
+     * An alert, in the approved design's form: a 520 px glass panel, title, short message, and stacked pill buttons,
+     * the action on top and Cancel under it.
+     */
     public void alert(String title, String message, String confirm, boolean destructive, final Runnable onConfirm) {
-        final GlassView p = panel(30, 18);
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setClipChildren(false);
-        col.setClipToPadding(false);
-        TextView t = Ui.text(this, Ui.Style.HEADLINE, look.label());
-        t.setGravity(Gravity.CENTER);
-        t.setSingleLine(false);
-        t.setText(title);
-        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
-        tl.topMargin = Ui.dp(this, 6);
-        col.addView(t, tl);
-        if (message != null) {
-            TextView m = Ui.text(this, Ui.Style.BODY, look.label2());
-            m.setGravity(Gravity.CENTER);
-            m.setSingleLine(false);
-            m.setMaxLines(4);
-            m.setLineSpacing(0, 1.15f);
-            m.setText(message);
-            LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
-            ml.topMargin = Ui.dp(this, 8);
-            col.addView(m, ml);
+        alert(title, message, confirm, getString(R.string.cancel), destructive, onConfirm, null);
+    }
+
+    void alert(String title, String message, String confirm, String cancelText, boolean destructive,
+               final Runnable onConfirm, final Runnable onCancel) {
+        LinearLayout col = alertPanel(title, message);
+        GlassButton ok = pillButton(confirm, true);
+        if (destructive) {
+            TextView t = (TextView) ok.getChildAt(0);
+            ok.tint(t, 0xFFFF3B30, 0xFFFF3B30);
         }
-        col.addView(new View(this), new LinearLayout.LayoutParams(1, Ui.dp(this, 18)));
-        Control ok = new Control(this, Control.BUTTON, 0, confirm, null);
-        ok.setDestructive(destructive);
         ok.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1474,40 +1836,144 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                 if (onConfirm != null) onConfirm.run();
             }
         });
-        col.addView(ok, rowParams(50));
-        Control cancel = new Control(this, Control.BUTTON, 0, getString(R.string.cancel), null);
+        LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(-1, Px.i(52));
+        ol.topMargin = Px.i(22);
+        col.addView(ok, ol);
+        GlassButton cancel = pillButton(cancelText, false);
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                popOverlay(true);
+                if (onCancel != null) onCancel.run();
+            }
+        });
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, Px.i(52));
+        cl.topMargin = Px.i(12);
+        col.addView(cancel, cl);
+        showAlertPanel(col, ok);
+        top().onBack = onCancel;
+    }
+
+    /** A text field in an alert: a title, a field (masked for secrets) and Save / Cancel. */
+    void prompt(String title, String message, String initial, boolean secret, final Callback<String> onSave) {
+        LinearLayout col = alertPanel(title, message);
+        final android.widget.EditText field = new android.widget.EditText(this);
+        field.setSingleLine(true);
+        field.setTextColor(0xFFFFFFFF);
+        field.setHintTextColor(0x80FFFFFF);
+        field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Px.f(18));
+        field.setTypeface(Ui.font(this, Ui.MEDIUM, false));
+        field.setPadding(Px.i(20), 0, Px.i(20), 0);
+        field.setBackground(roundFill(0x1FFFFFFF, Px.f(18)));
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | (secret
+                ? android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS : 0));
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        if (initial != null) field.setText(initial);
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(-1, Px.i(56));
+        fl.topMargin = Px.i(18);
+        col.addView(field, fl);
+        GlassButton ok = pillButton(getString(R.string.save), true);
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String text = field.getText().toString();
+                popOverlay(true);
+                onSave.done(text);
+            }
+        });
+        LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(-1, Px.i(52));
+        ol.topMargin = Px.i(18);
+        col.addView(ok, ol);
+        GlassButton cancel = pillButton(getString(R.string.cancel), false);
         cancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 popOverlay(true);
             }
         });
-        col.addView(cancel, rowParams(50));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, Px.i(52));
+        cl.topMargin = Px.i(12);
+        col.addView(cancel, cl);
+        showAlertPanel(col, field);
+    }
+
+    interface Callback<T> {
+        void done(T value);
+    }
+
+    private LinearLayout alertPanel(String title, String message) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setClipChildren(false);
+        col.setClipToPadding(false);
+        TextView t = Ui.label(this, 24, Ui.SEMIBOLD + 100, 0xFFFFFFFF);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(false);
+        t.setMaxLines(3);
+        t.setLetterSpacing(-0.01f);
+        t.setText(title);
+        col.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        if (message != null) {
+            TextView m = Ui.label(this, 16, Ui.MEDIUM, 0xCCFFFFFF);
+            m.setGravity(Gravity.CENTER);
+            m.setSingleLine(false);
+            m.setMaxLines(5);
+            m.setLineSpacing(0, 1.3f);
+            m.setText(message);
+            LinearLayout.LayoutParams ml = new LinearLayout.LayoutParams(-1, -2);
+            ml.topMargin = Px.i(12);
+            col.addView(m, ml);
+        }
+        return col;
+    }
+
+    private void showAlertPanel(LinearLayout col, View first) {
+        GlassView p = new GlassView(this, 34, true);
+        p.setTone(0x8C3C3C42);
+        p.setPadding(Px.i(34), Px.i(34), Px.i(34), Px.i(26));
+        p.setElevation(Px.f(24));
         p.addView(col, new FrameLayout.LayoutParams(-1, -2));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(this, 380), -2, Gravity.CENTER);
-        pushOverlay(p, lp, ok, OV_ALERT, -1, -1);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Px.i(520), -2, Gravity.CENTER);
+        pushOverlay(p, lp, first, OV_ALERT, -1, -1);
     }
 
-    private void showSettings() {
-        sheet = new SettingsSheet(this, this);
-        View first = sheet.open();
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(this, 400), -1, Gravity.END);
-        int m = Ui.dp(this, 20);
-        lp.topMargin = m;
-        lp.bottomMargin = m;
-        lp.rightMargin = m;
-        sheet.view().setElevation(Ui.dp(this, 28));
-        pushOverlay(sheet.view(), lp, first, OV_SHEET, -1, -1);
+    /** A 52 px pill button: white (the main action) or clear glass (the other). */
+    GlassButton pillButton(CharSequence text, boolean primary) {
+        GlassButton b = new GlassButton(this, Px.f(26));
+        b.glass(false).restFill(primary ? 0xFFFFFFFF : 0x29FFFFFF).focusScale(1.05f).focusLift(12);
+        TextView t = Ui.label(this, 17, Ui.SEMIBOLD, primary ? GlassButton.DARK : 0xFFFFFFFF);
+        t.setGravity(Gravity.CENTER);
+        t.setText(text);
+        if (primary) b.tint(t, GlassButton.DARK, GlassButton.DARK);
+        else b.tint(t, 0xFFFFFFFF, GlassButton.DARK);
+        FrameLayout.LayoutParams tl = new FrameLayout.LayoutParams(-1, -1);
+        tl.leftMargin = Px.i(28);
+        tl.rightMargin = Px.i(28);
+        b.addView(t, tl);
+        b.setContentDescription(text);
+        return b;
     }
 
-    // ------------------------------------------------------------------------- SettingsSheet.Host
+    static android.graphics.drawable.Drawable roundFill(int color, float radius) {
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(radius);
+        return d;
+    }
 
-    @Override
+    void showSettings() {
+        showScreen(new SettingsScreen(this));
+    }
+
+    // ---------------------------------------------------------------------------- for the screens
+
     public SharedPreferences prefs() {
         return prefs;
     }
 
-    @Override
     public void lookChanged(boolean relayoutNeeded, boolean wallpaperChanged, boolean heavy) {
         if (lastColumns != 0 && lastColumns != look.columns) {
             // The Top Row holds one row: re-merge so it never holds more tiles than the new column count.
@@ -1528,7 +1994,6 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         }
     }
 
-    @Override
     public void pickPhoto() {
         try {
             startActivityForResult(pickerIntent(), REQ_PHOTO);
@@ -1537,16 +2002,14 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         }
     }
 
-    private static Intent pickerIntent() {
+    static Intent pickerIntent() {
         return new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
     }
 
-    @Override
     public boolean canPickPhoto() {
         return SystemActions.resolves(this, pickerIntent());
     }
 
-    @Override
     public File wallpaperDir() {
         File dir = getExternalFilesDir("wallpapers");
         if (dir == null) dir = new File(getFilesDir(), "wallpapers");
@@ -1554,8 +2017,8 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         return dir;
     }
 
-    @Override
-    public void loadThumb(final File file, final int w, final int h, final Swatch into) {
+    /** Decodes a picture at about w x h in the background and hands it to {@code into} on the main thread. */
+    void loadThumb(final File file, final int w, final int h, final Callback<Bitmap> into) {
         worker.execute(new Runnable() {
             @Override
             public void run() {
@@ -1563,29 +2026,38 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                 main.post(new Runnable() {
                     @Override
                     public void run() {
-                        into.setThumb(b);
+                        if (b != null) into.done(b);
                     }
                 });
             }
         });
     }
 
-    @Override
+    /** Runs {@code work} on the background thread. */
+    void background(Runnable work) {
+        worker.execute(work);
+    }
+
+    void onMain(Runnable r) {
+        main.post(r);
+    }
+
+    Handler handler() {
+        return main;
+    }
+
     public Bitmap sceneThumb(String name, int w, int h) {
         return Wallpapers.loadScene(this, name, w, h);
     }
 
-    @Override
     public void toast(String text) {
         showToast(text);
     }
 
-    @Override
     public int hiddenCount() {
         return hidden().size();
     }
 
-    @Override
     public void showHiddenApps() {
         prefs.edit().remove(K_HIDDEN).apply();
         closeAll();
@@ -1593,7 +2065,6 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         showToast(getString(R.string.hidden_restored));
     }
 
-    @Override
     public void resetLayout() {
         prefs.edit().remove(K_DOCK).remove(K_GRID).remove(K_SEEDED).apply();
         closeAll();
@@ -1601,19 +2072,16 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         showToast(getString(R.string.layout_reset_done));
     }
 
-    @Override
     public boolean homeOffered() {
         return SystemActions.isHomeOffered(this);
     }
 
-    @Override
     public boolean setHomeOffered(boolean on) {
         boolean ok = SystemActions.setHomeOffered(this, on);
         showToast(getString(!ok ? R.string.not_on_this_tv : on ? R.string.home_offered : R.string.home_withdrawn));
         return ok;
     }
 
-    @Override
     public String version() {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -1623,58 +2091,66 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        Overlay o = top();
+        if (o != null && o.screen != null) o.screen.resumed();
+    }
+
+    /** Opens the TV's file picker for a Top Shelf image of {@code pkg} (null: just import into the collection). */
+    void pickShelfImage(String pkg) {
+        artPkg = pkg;
+        try {
+            startActivityForResult(pickerIntent(), REQ_SHELF);
+        } catch (RuntimeException e) {
+            showToast(getString(R.string.not_on_this_tv));
+        }
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if ((requestCode != REQ_PHOTO && requestCode != REQ_ART) || resultCode != RESULT_OK || data == null
-                || data.getData() == null) {
+        if ((requestCode != REQ_PHOTO && requestCode != REQ_ART && requestCode != REQ_SHELF)
+                || resultCode != RESULT_OK || data == null || data.getData() == null) {
             return;
         }
-        final boolean forArt = requestCode == REQ_ART;
+        final int kind = requestCode;
         final String pkg = artPkg;
         final Uri uri = data.getData();
-        final File out = new File(forArt ? artworkDir() : wallpaperDir(),
-                (forArt ? "art-" : "photo-") + System.currentTimeMillis() + ".jpg");
+        final File outDir = kind == REQ_PHOTO ? wallpaperDir() : artworkDir();
+        final String name = (kind == REQ_PHOTO ? "photo-" : kind == REQ_ART ? "art-" : "picked-")
+                + System.currentTimeMillis();
         final Context app = getApplicationContext();
         worker.execute(new Runnable() {
             @Override
             public void run() {
-                final boolean saved = copy(app, uri, out);
-                if (!saved && out.exists() && !out.delete()) out.deleteOnExit();
+                final ImageImport.Kept kept = ImageImport.keep(app.getContentResolver(), uri, getCacheDir(), outDir,
+                        name);
                 main.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (!saved) {
+                        if (kept == null) {
                             showToast(getString(R.string.photo_failed));
-                        } else if (forArt && pkg != null) {
-                            setArtMode(pkg, "file:" + out.getName());
-                        } else if (!forArt) {
-                            prefs.edit().putString(Look.K_WALLPAPER, "file:" + out.getName()).apply();
+                        } else if (kind == REQ_ART && pkg != null) {
+                            setArtMode(pkg, "file:" + kept.file.getName());
+                        } else if (kind == REQ_SHELF) {
+                            if (pkg != null) {
+                                shelfStore.setImage(pkg, kept.file);
+                                forgetShelf(pkg);
+                            }
+                            Overlay o = top();
+                            if (o != null && o.screen != null) o.screen.resumed();
+                        } else if (kind == REQ_PHOTO) {
+                            prefs.edit().putString(Look.K_WALLPAPER, "file:" + kept.file.getName()).apply();
                             look.load(prefs);
                             loadWallpaper(true);
+                            Overlay o = top();
+                            if (o != null && o.screen != null) o.screen.resumed();
                         }
                     }
                 });
             }
         });
-    }
-
-    /** Copies a picked picture into NovaTV's folder; at most 40 MB, which no wallpaper needs. */
-    private static boolean copy(Context c, Uri uri, File out) {
-        try (InputStream in = c.getContentResolver().openInputStream(uri);
-             OutputStream os = new FileOutputStream(out)) {
-            if (in == null) return false;
-            byte[] buf = new byte[64 * 1024];
-            long total = 0;
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                total += n;
-                if (total > 40L * 1024 * 1024) return false;
-                os.write(buf, 0, n);
-            }
-            return total > 0;
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     // -------------------------------------------------------------------------------------- wallpaper
@@ -1715,6 +2191,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                 boolean light = LookMath.isLight(appearance, used, luma);
                 Wallpapers.bakeScrim(b, light, photo);
                 final Bitmap f = Wallpapers.frost(b, blur);
+                final Bitmap deep = Wallpapers.frost(b, 100);
                 final Bitmap wall = b;
                 final String usedId = used;
                 final float usedLuma = luma;
@@ -1728,13 +2205,16 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                         wallpaper = wall;
                         frost = f;
                         frostBlur = blur;
+                        wallpaperDeep = deep;
+                        shelfView.setWallpaperDeep(deep);
                         backdrop.setBitmap(wall, crossfade, look.ms(520));
                         applyMaterial();
-                        Glass.setFrost(f, screenW > 0 ? screenW : w, screenH > 0 ? screenH : h);
+                        useFrost(shelfView.current());
                         if (wasLight != look.light) {
                             applyClockLook();
                             relayout();
-                            if (sheet != null) sheet.refresh();
+                            Overlay o = top();
+                            if (o != null && o.screen != null) o.screen.resumed();
                         }
                         // The wallpaper covers the window: skip the theme's background fill on every frame.
                         getWindow().setBackgroundDrawable(null);
@@ -1758,7 +2238,9 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                     public void run() {
                         frost = f;
                         frostBlur = blur;
-                        Glass.setFrost(f, screenW, screenH);
+                        // Shelves keep frost built at the old Blur: render them again.
+                        forgetAllShelves();
+                        useFrost(shelfView.current());
                     }
                 });
             }
@@ -1774,21 +2256,30 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
                 ClockText.timeSkeleton(look.clockFormat, DateFormat.is24HourFormat(this)));
         String datePattern = DateFormat.getBestDateTimePattern(locale, ClockText.DATE_SKELETON);
         Date now = new Date();
-        timeText.setText(new SimpleDateFormat(timePattern, locale).format(now));
-        dateText.setText(new SimpleDateFormat(datePattern, locale).format(now));
+        String time = new SimpleDateFormat(timePattern, locale).format(now);
+        timeText.setText("timedate".equals(look.clockShow)
+                ? new SimpleDateFormat(datePattern, locale).format(now) + "  " + time : time);
+        for (TextView t : clocks) t.setText(time);
+    }
+
+    /** A clock in a screen's sidebar, kept current while it is attached. */
+    void registerClock(TextView t) {
+        clocks.add(t);
+        updateClock();
+    }
+
+    void unregisterClock(TextView t) {
+        clocks.remove(t);
     }
 
     private void updateNetwork() {
-        if (netGlyph == null) return;
-        int net = SystemActions.network(this);
-        netGlyph.setKind(net == 2 ? Glyph.ETHERNET : net == 0 ? Glyph.OFFLINE : Glyph.WIFI);
-        netIcon.setContentDescription(getString(net == 0 ? R.string.net_offline : R.string.net_connected));
+        // Shown in Control Center when it opens; nothing to refresh on the Home Screen.
     }
 
     // ---------------------------------------------------------------------------------------- toast
 
     /** A short message in a glass capsule at the bottom of the screen. */
-    private void showToast(CharSequence text) {
+    void showToast(CharSequence text) {
         dismissToast();
         GlassView pill = new GlassView(this, 999);
         TextView t = Ui.text(this, Ui.Style.CALLOUT, look.label());
@@ -1798,7 +2289,7 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         pill.addView(t, new FrameLayout.LayoutParams(-2, -1));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, Ui.dp(this, 46),
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        lp.bottomMargin = Ui.dp(this, LookMath.SAFE_TOP + 6);
+        lp.bottomMargin = Px.i(48);
         pill.setAlpha(0f);
         pill.setTranslationY(Ui.dp(this, 12));
         pill.setElevation(Ui.dp(this, 20));
@@ -1828,9 +2319,9 @@ public final class NovaActivity extends Activity implements SettingsSheet.Host {
         private Exit() {
         }
 
-        static void out(View v, boolean sheetLike, Look look, Runnable end) {
-            if (sheetLike) {
-                v.animate().alpha(0f).translationX(Ui.dp(v.getContext(), 40)).setDuration(look.ms(220))
+        static void out(View v, boolean screen, Look look, Runnable end) {
+            if (screen) {
+                v.animate().alpha(0f).scaleX(1.02f).scaleY(1.02f).setDuration(look.ms(220))
                         .setInterpolator(Look.EASE_OUT).withEndAction(end).start();
             } else {
                 v.animate().alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(look.ms(160))

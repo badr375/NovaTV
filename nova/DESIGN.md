@@ -1,6 +1,36 @@
-# NovaTV design system (0.2.0)
+# NovaTV design system
 
 [Back to NovaTV](README.md)
+
+## 0.3.0: the tvOS recreation
+
+0.3.0 follows the approved Claude Design artboards (Home, Control Center, Grid, Tile Menu, Library, Top Shelf
+Artwork, Import, Movie Search, Settings, Movie Database settings, Phone Upload), drawn from reference screenshots of
+tvOS. Every size below is a pixel of a 1280 x 720 screen ([`Px`](src/main/java/io/github/badr375/novatv/Px.java)),
+which is 1:1 on the MiTV-MOSR4. The arithmetic is in `LookMath` and unit-tested.
+
+| Element | Reference |
+| --- | --- |
+| Top Shelf | Full-bleed artwork; top shade black 28% to clear over 260 px; title in Anton at (42, 34), 96 px on one line or 74 px on two, line height 0.92; "Press up for full screen" 13 px at 62% white, centred at y 494 |
+| Top Row | Tiles 167 x 100, radius 15, at x 59 + 199n, y 550; tray (31, 526, 1218 x 148), radius 40, glass tinted rgb(96, 96, 100) at 30% |
+| Focus | Scale 1.19, shadow 0 20 32 at 50%, a 160-degree sheen of white 30% fading by 46% |
+| Grid | First row peeks at y 702; rows 156 px apart; in the grid everything moves up 486 px, the Top Shelf blurs (about 34 px), dims to 50% and grows 8%; the focused name, 15 px semibold, 16 px under the tile |
+| Status capsule | Top 36, right 35, 34 px tall, radius 17: time 15 px semibold and a 26 px Control Center button |
+| Control Center | Veil black 32%; time 22 px, Wi-Fi, white 42 px badge at (927, 35); grid at (927, 93), 320 wide, 14 x 12 gaps: Inputs 154 tall (radius 42, 64 px icon), capsules 70 tall (radius 35, two lines of 17 px); four 70 px circles at y 345; glass white 17%; focused controls turn white with dark content and grow 1.06x |
+| Tile menu | Glass, 300 wide, padding 8, radius 26; items 48 tall, radius 18, 17 px semibold, icon on the right; above a Top Row tile, below a grid tile |
+| Sidebar screens | Panel (24, 23, 225 x 674), radius 24, tinted rgb(98, 98, 106) at 36%; header 33 px badge and 16 px name; rows 214 x 47 every 52 px from y 86, radius 14, 31 px icon circle, 16 px medium; section titles at y 415; Done at y 615; focused rows white 96% with dark text, 1.03x |
+| Content | From x 293; cards 214 x 120, radius 11, 240 apart, 1.1x on focus with the caption stepping down 8 px; hero title Anton 64 at (290, 196) |
+| Settings rows | 934 wide, at least 60 tall, radius 20, white 12% glass; 17 px semibold name, 13 px line under it, value at 62% and a chevron; destructive red #ff6961 |
+| Phone Upload | Panel (293, 120, 934 x 440), radius 30; QR code on a white 280 px card, 6-digit code at 44 px; alert 520 wide, radius 34 |
+
+What is not copied: Apple's icons, SF Pro and SF Symbols, the reference films and every logo. The icons are
+original line drawings on a 24-unit grid; the faces are Inter (text) and Anton (Top Shelf titles); the artwork is
+the TV's real app banners and the person's own images or TMDB backdrops.
+
+The sections below describe the 0.2.0 foundations that 0.3.0 keeps: Liquid Glass without real-time blur, focus
+motion, colour and type tokens.
+
+# 0.2.0 foundations
 
 How NovaTV looks and moves, and why. Grounded in Apple's Human Interface Guidelines (tvOS, Materials, Typography,
 Layout, Color, Motion, Top Shelf, App icons, Alerts, Context menus) and the WWDC25 "Meet Liquid Glass" session,

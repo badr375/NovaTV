@@ -16,8 +16,13 @@ class GlassView extends FrameLayout {
     private float radius;
 
     GlassView(Context c, float radiusDp) {
+        this(c, radiusDp, false);
+    }
+
+    /** {@code pixels}: the radius is already in pixels (design sizes, see {@link Px}). */
+    GlassView(Context c, float radiusValue, boolean pixels) {
         super(c);
-        radius = Ui.dp(c, radiusDp);
+        radius = pixels ? radiusValue : Ui.dp(c, radiusValue);
         setWillNotDraw(false);
         setClipToPadding(false);
         setClipChildren(false);
@@ -43,6 +48,21 @@ class GlassView extends FrameLayout {
         return radius;
     }
 
+    /** This surface's own tint over the frost (see {@link Glass#setTone}). */
+    void setTone(int argb) {
+        glass.setTone(argb);
+        invalidate();
+    }
+
+    private float lift;
+
+    /** 0..1: brightens the glass to white, for a focused glass control. */
+    void setLift(float value) {
+        if (lift == value) return;
+        lift = value;
+        invalidate();
+    }
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
@@ -51,6 +71,6 @@ class GlassView extends FrameLayout {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        glass.draw(canvas, this, 0f);
+        glass.draw(canvas, this, lift);
     }
 }

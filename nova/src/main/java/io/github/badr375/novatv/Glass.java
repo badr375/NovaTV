@@ -47,6 +47,8 @@ final class Glass {
     private float density = 1f;
     private float shapeRadius = -1;
     private boolean shapeLight;
+    private int ownTone;
+    private boolean hasOwnTone;
 
     Glass() {
         rimPaint.setStyle(Paint.Style.STROKE);
@@ -83,6 +85,15 @@ final class Glass {
         }
     }
 
+    /**
+     * A tint of this surface's own, as the designs give each glass element (the tray, the sidebar, a row): the
+     * frosted image is drawn, then this colour over it, instead of the shared tone.
+     */
+    void setTone(int argb) {
+        ownTone = argb;
+        hasOwnTone = true;
+    }
+
     void setSize(float width, float height, float cornerRadius, float densityScale) {
         w = width;
         h = height;
@@ -112,10 +123,10 @@ final class Glass {
             shader.setLocalMatrix(matrix);
             canvas.drawPath(shape, frostPaint);
         }
-        tonePaint.setColor(tone);
+        tonePaint.setColor(hasOwnTone ? ownTone : tone);
         canvas.drawPath(shape, tonePaint);
         if (lift > 0f) {
-            tonePaint.setColor(Colors.withAlpha(0xFFFFFF, Math.round(240 * lift)));
+            tonePaint.setColor(Colors.withAlpha(0xFFFFFF, Math.round(255 * lift)));
             canvas.drawPath(shape, tonePaint);
         }
         canvas.drawPath(shape, sheenPaint);

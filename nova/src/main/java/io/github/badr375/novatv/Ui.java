@@ -78,6 +78,35 @@ final class Ui {
         return built;
     }
 
+    private static Typeface anton;
+
+    /**
+     * Anton, the condensed display face of the Top Shelf titles (SIL Open Font License; see ANTON-LICENSE-OFL.txt).
+     * Falls back to a condensed system face.
+     */
+    static synchronized Typeface anton(Context c) {
+        if (anton != null) return anton;
+        try {
+            anton = Typeface.createFromAsset(c.getApplicationContext().getAssets(), "fonts/anton.ttf");
+        } catch (RuntimeException e) {
+            anton = Typeface.create("sans-serif-condensed", Typeface.BOLD);
+        }
+        return anton;
+    }
+
+    /** Text at a size in design pixels ({@link Px}) and a weight: the sizes of the approved designs. */
+    static TextView label(Context c, float sizePx, int weight, int color) {
+        TextView t = new TextView(c);
+        t.setTypeface(font(c, weight, sizePx >= 26f));
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, Px.f(sizePx));
+        t.setTextColor(color);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setIncludeFontPadding(false);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        return t;
+    }
+
     static TextView text(Context c, Style style, int color) {
         TextView t = new TextView(c);
         style(t, style);

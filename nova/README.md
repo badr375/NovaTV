@@ -2,7 +2,7 @@
 
 [Back to the launcher guide](../docs/launcher.md#novatv)
 
-A tvOS-inspired home screen for Android TV, built next to the reference launcher in [`launcher/app`](../launcher/app) and
+A tvOS-style home screen for Android TV, built next to the reference launcher in [`launcher/app`](../launcher/app) and
 installed as a **separate app** (`io.github.badr375.novatv`). It never replaces `com.gathin.tvhome` or the TV's own
 launcher: open it from the TV's app row, and press Back to return to Google TV.
 
@@ -11,79 +11,108 @@ written to run on any Android TV 8.0 (API 26) or newer.
 
 ## What it does
 
-0.2.0 is a visual redesign built on Apple's Human Interface Guidelines and Liquid Glass; the reasoning, tokens and
-components are in [DESIGN.md](DESIGN.md).
+0.3.0 recreates the tvOS Home Screen from the approved reference designs (1280 x 720, every size in design pixels,
+1:1 on the MiTV-MOSR4). What it looks like and why is in [DESIGN.md](DESIGN.md).
 
-- **Top Shelf, Top Row and app grid.** Every TV app, found automatically and kept up to date. The Top Row is a
-  frosted-glass tray whose corners stay concentric with its tiles; focusing one of its apps washes the top of the screen
-  with that app's colours (its artwork, flipped and blurred, as tvOS does) under its name.
-- **Tiles and focus.** An app's TV banner fills its tile; an app without one gets a tile in the manner of a tvOS icon.
-  No borders. The focused tile grows about 1.09x, lifts on a soft shadow, catches a sweep of light from the direction
-  focus came from and sways gently into place; its name fades in below.
-- **Clock, date and network** at the top, with round glass **Inputs** and **Control Center** buttons.
-- **Control Center.** One glass panel that grows out of its button: Inputs (HDMI with connection state, Live TV),
-  Network, Bluetooth, Picture, Sound, TV Settings, Google TV, Manage Apps and NovaTV Settings. Only what this TV offers
-  appears.
-- **Context menu.** Hold OK (or press Menu) on a tile: Open, Move, Add to or Remove from Top Row, Artwork, App Info,
-  Hide from Home Screen. In Move the tile jiggles; the arrows move it, OK drops it and Back cancels.
-- **Wallpapers.** Eight scenes of folded light (six dark, two light) rendered offline, or your own photos.
-- **Light and dark.** Automatic follows the wallpaper; or choose Dark or Light.
+- **Cinematic Top Shelf.** The focused Top Row app's artwork fills the screen, with its title in a condensed display
+  face at the top left and "Press up for full screen" above the Top Row. Up shows it full screen; Down comes back.
+  Each app has its own artwork: an image you import, a backdrop from The Movie Database, or its App Banner.
+- **Top Row and grid.** Real installed TV banners on 167 x 100 tiles in a frosted tray (31, 526, 1218 x 148). The
+  focused tile grows 1.19x on a deep shadow with a sheen. Down into the grid: everything moves up 486 px, the Top
+  Shelf blurs and dims behind the apps, and the focused app's name appears under it.
+- **Status capsule and Control Center.** Time and a Control Center button at the top right. Control Center: Inputs
+  (HDMI with connection state, Live TV), Wi-Fi, Bluetooth, Sound (where it plays) and Picture (its resolution), then
+  Search, Accessibility, Screen Saver and NovaTV Settings. Each opens the TV's own screen for it.
+- **Context menu.** Hold OK (or press Menu) on a tile: Top Shelf Artwork, Move, Hide from Home, App Info, Add to or
+  Remove from Top Row, Tile Artwork.
+- **Library.** Left from the first Top Row app: Search, Home, Apps, Inputs, Settings and your Top Row apps, with each
+  app's Top Shelf. NovaTV shows only installed apps and their own artwork; it has no viewing history and invents none.
+- **Top Shelf Artwork** (from a tile's menu): choose the image, App Banner or nothing; title, title style (Text or
+  Hidden), focus point (Left, Center, Right) and dimming per app. Every image stays on the TV and works offline.
+- **Import Artwork:** from a USB drive, the TV's storage or the system file picker, or **from your phone** (below).
+- **The Movie Database** (optional, off by default): search movies and TV shows and pick a backdrop, saved at the
+  highest resolution available (kept up to 3840 x 2160) with its title.
+- **Wallpapers** (eight scenes or your photos), light and dark, and every 0.2.0 setting, carried over.
+
+### Phone Upload
+
+In Import Artwork, choose **From Phone** and **Turn On Phone Upload**. The TV shows a QR code, its address (for
+example `http://192.168.1.50:8080`) and a 6-digit pairing code. Scan the code with the phone's camera (the pairing
+code is filled in for you) or type the address and the code, choose photos, and choose **Allow** on the TV.
+
+- Off until you turn it on; it stops by itself after the transfer, after 10 minutes, after 5 wrong codes, or when the
+  Import screen closes or NovaTV goes to the background.
+- Only on your home network: the server binds the TV's private address only, and checks the Host and Origin of every
+  request. One phone at a time, with a 128-bit session token, and nothing is received until you choose Allow.
+- At most 20 images, 40 MB each and 300 MB in all; JPEG, PNG or WebP only. Every image is decoded and written again
+  as a new JPEG (at most 3840 x 2160), which also drops location and camera data.
+- The page is served by the TV itself under a strict Content Security Policy; nothing passes through the internet.
+
+### The Movie Database (TMDB)
+
+1. Create a free account at themoviedb.org, then an API Read Access Token (or v3 API key) in its API settings.
+2. On the TV: Settings › Top Shelf › Movie Database. Turn it **On** and add the token. Typing it with the remote is
+   slow; the Google TV app on your phone can type or paste it into the TV's text field.
+3. In a tile's Top Shelf Artwork, choose **Movie Database** or **Search Movies**.
+
+The token is stored only on the TV, encrypted with a key held in the Android Keystore; it is never shown in full,
+never logged and never backed up (backups are off for NovaTV). NovaTV connects to TMDB only while you search or
+download, over HTTPS. Downloaded backdrops stay on the TV for offline use; Settings shows their number and size and
+can clear them. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## Settings
 
-NovaTV Settings opens as a sheet on the right; the Home Screen stays visible beside it, so every change shows as you
-make it. Rows show their value; OK opens a page, flips a switch or changes a value; sliders move with Left and Right.
+NovaTV Settings (the round Settings button in Control Center) is a full screen with its pages in a glass sidebar.
+Rows show their value; OK changes it; numbers also move with Left and Right. Back returns to the sidebar, then closes.
 
 | Page | Settings |
 | --- | --- |
-| Appearance | Automatic, Dark, Light |
-| Wallpaper | Eight scenes, your photos, Add Photo |
-| Home Screen | Columns (4 to 7), Tile Size, Spacing, Corner Radius, Tile Shape (16:9 or 5:3), App Names |
-| Top Shelf and Top Row | Top Shelf on or off; Top Row Style (Glass, Clear, None) |
+| Appearance | Automatic, Dark, Light; Restore Default Appearance |
+| Wallpaper | Eight scenes, your photos, Import Images, Add Photo |
+| Home Screen | Columns (4 to 7), Tile Size, Spacing, Corner Radius, Tile Shape (5:3 or 16:9), App Names, Top Row Style |
+| Top Shelf | Artwork (Per App, Wallpaper, App Banner), When an App Has No Artwork, Titles, Motion (Slow Pan or Still), Dimming, Movie Database, Imported Artwork, Reset All Top Shelf Artwork |
 | Glass | Transparency, Blur, Edge Highlights |
 | Motion | Animation Speed, Focus Zoom, Light Sweep, Shadows, Reduce Motion |
-| Clock | Show (time and date, time, off), Position, 12/24-hour, Weight |
+| Clock | Show, Position, 12/24-hour, Weight |
 | Apps | Show Hidden Apps, Reset App Layout |
-| Home App | Offer NovaTV as Home App (off by default) |
+| Home App | Offer NovaTV as Home App (off by default); TV Settings, Google TV, Manage Apps; version |
 
-**Restore Default Appearance** resets every appearance setting and leaves your apps, their order and the Top Row
-alone. **Artwork** (in a tile's menu) chooses between the TV banner, the app icon and your own picture: pick one
-on the TV where it has a picker, or copy images to `Android/data/io.github.badr375.novatv/files/artwork/`.
-
-Settings from 0.1.0 carry over: wallpaper (its scene maps to the nearest new one), columns, clock format, the Top
-Row, the app order and hidden apps.
+Updating from 0.2.0 keeps every setting, the app order, the Top Row and hidden apps (same app id and signing key).
+The new defaults (6 columns, 5:3 tiles) apply only to settings you never changed. 0.2.0's "Top Shelf off" becomes
+Artwork: Wallpaper.
 
 ## Remote
 
 | Button | On the home screen |
 | --- | --- |
-| Arrows | Move the focus. Rows never wrap; Up and Down keep the column. |
+| Arrows | Move the focus. Up from the Top Row: Top Shelf full screen; Up again: Control Center. Left from the first Top Row app: Library. |
 | OK | Open the app or button. |
 | Hold OK (or Menu) | Tile options. |
-| Back | Grid → Top Row → back to Google TV. Closes panels and cancels Move. |
+| Back | Full screen or grid → Top Row → back to Google TV. Closes panels and screens and cancels Move. |
 | Home, Input, Settings, YouTube, Netflix, Prime Video | Untouched: the TV handles them as before. |
 
-## Safety
+## Safety and privacy
 
-- Nothing is disabled, uninstalled or replaced, and NovaTV runs no script on the TV.
-- One permission, `ACCESS_NETWORK_STATE` (normal, granted at install), for the Network tile. No `INTERNET`, no
-  location, no accessibility service, no background service: NovaTV only does work while it is on screen.
+- Nothing is disabled, uninstalled or replaced, and NovaTV runs no script on the TV. No root, no firmware changes.
+- Permissions: `ACCESS_NETWORK_STATE` (Control Center), `INTERNET` (only for The Movie Database and Phone Upload,
+  both off by default), `READ_EXTERNAL_STORAGE` / `READ_MEDIA_IMAGES` (asked only when you open USB Drive or TV
+  Storage in Import Artwork) and `BLUETOOTH` up to Android 11 (whether Bluetooth is on). No location, no accessibility
+  service, no background service: NovaTV only works while it is on screen.
+- No tracking, analytics or advertisements, and no connection at all unless you use one of the two optional features.
+  Outgoing connections are HTTPS only.
 - **Home is opt-in.** The manifest's HOME entry (`.HomeAlias`) is disabled at install, so NovaTV cannot become the
-  default launcher by itself. "Offer NovaTV as a Home app" in NovaTV Settings switches only that entry on or off;
-  which Home app the TV uses stays the TV's and your choice. Google TV stays one press away in Control Center.
+  default launcher by itself. "Offer NovaTV as Home App" switches only that entry on or off.
 
 ## How it stays light
 
-- Plain framework views, no dependencies, no WebView. The test build is under 1 MB, most of it the typeface and the
-  wallpapers.
-- **Liquid Glass without real-time blur.** The wallpaper is blurred once, at a small size, when it or the Blur
-  setting changes; every glass surface draws the part of that image behind it, scaled up, re-toned, with a specular
-  edge. A few textured shapes per surface.
-- Wallpapers are pre-rendered images decoded once. Tile art and Top Shelf images are drawn once per app on a
-  background thread.
-- Focus, sway, light sweep and scrolling animate RenderNode properties or one shader matrix; nothing animates at rest.
-  Settings that need new bitmaps (tile size, blur) wait until the slider stops.
-- The clock follows `ACTION_TIME_TICK` and the network glyph a network callback, only while NovaTV is visible.
+- Plain framework views, no dependencies, no WebView. The test build is about 1 MB.
+- **Liquid Glass without real-time blur.** What is behind the glass (the Top Shelf image or the wallpaper) is blurred
+  once, at a small size; every glass surface draws its part of it, re-toned, with a specular edge.
+- **The Top Shelf is rendered once per app** on a background thread into one screen-sized bitmap, with two tiny
+  blurred copies (the glass frost and the grid backdrop). At most four are kept (about 15 MB). The Slow Pan runs only
+  while the Top Row is focused and nothing covers it, and stops with Reduce Motion.
+- Thumbnails decode at card size; Movie Database thumbnails are cached (12 MB in memory, 25 MB on disk).
+- Focus, sway, light sweep and scrolling animate RenderNode properties; nothing animates at rest.
 
 ## Build and install
 
@@ -105,6 +134,11 @@ in the TV's settings), which leaves the TV exactly as it was.
 
 ## Credits
 
-Built on CleanYourTV (MIT licence). Typeface: Inter 4 by Rasmus Andersson, SIL Open Font License 1.1
-([licence](INTER-LICENSE-OFL.txt)), subset to Latin, Greek, Cyrillic and Vietnamese. The wallpapers and the icon
+Built on CleanYourTV (MIT licence). Typefaces: Inter 4 by Rasmus Andersson, SIL Open Font License 1.1
+([licence](INTER-LICENSE-OFL.txt)), subset to Latin, Greek, Cyrillic and Vietnamese; Anton by the Anton Project
+Authors, SIL Open Font License 1.1 ([licence](ANTON-LICENSE-OFL.txt)), subset to Latin. QR codes: QR
+Code generator library by Project Nayuki, MIT licence (its notice is kept in
+[`src/main/java/io/nayuki/qrcodegen`](src/main/java/io/nayuki/qrcodegen)). Movie data and images: The Movie Database
+(TMDB); the TMDB logo is TMDB's, used for the attribution TMDB requires. This product uses the TMDB API but is not
+endorsed or certified by TMDB. The icons are original line drawings; no Apple artwork, fonts or symbols are used. The wallpapers and the icon
 are generated by [`tools/make_wallpapers.py`](tools/make_wallpapers.py) and [`tools/make_icon.py`](tools/make_icon.py).

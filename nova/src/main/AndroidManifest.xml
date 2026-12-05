@@ -1,13 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- NovaTV installs as an ordinary TV app next to the TV's own launcher. It asks for no dangerous
-     permission, has no INTERNET permission and runs no service: it only works while it is on screen. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<!-- NovaTV installs as an ordinary TV app next to the TV's own launcher. It runs no service and does nothing in
+     the background: it only works while it is on screen. The network is used for two optional features that are
+     off until the person turns them on: The Movie Database (HTTPS, while searching) and Phone Upload (a local
+     server on the home network, while the Import screen is open). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
 
     <!-- Wi-Fi / Ethernet state for the Control Center tile. Normal permission, granted at install. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- The Movie Database and Phone Upload, both off by default. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Pictures on a USB drive or on the TV, read only when the person opens Import Artwork and allows it. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- Whether Bluetooth is on, for its Control Center button (Android 11 and older need this to ask). -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
 
     <!-- Android 11 package visibility: the apps shown as tiles, the TV's own launcher, and the settings
          screens behind the Control Center tiles. -->
@@ -43,6 +53,18 @@
             <action android:name="android.settings.MANAGE_APPLICATIONS_SETTINGS" />
         </intent>
         <intent>
+            <action android:name="android.settings.ACCESSIBILITY_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.DREAM_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.ASSIST" />
+        </intent>
+        <intent>
+            <action android:name="android.search.action.GLOBAL_SEARCH" />
+        </intent>
+        <intent>
             <action android:name="android.settings.APPLICATION_DETAILS_SETTINGS" />
             <data android:scheme="package" />
         </intent>
@@ -67,6 +89,8 @@
         <package android:name="com.android.tv" />
         <package android:name="com.droidlogic.tvinput" />
         <package android:name="com.mediatek.wwtv.tvcenter" />
+        <!-- The screen saver starter (Somnambulator). -->
+        <package android:name="com.android.systemui" />
     </queries>
 
     <application
@@ -75,7 +99,12 @@
         android:banner="@drawable/banner"
         android:theme="@style/Theme.Nova"
         android:allowBackup="false"
-        android:supportsRtl="true">
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        tools:targetApi="31">
 
         <!-- Opened from the TV's app list like any other app. Back returns to the TV's own home screen. -->
         <activity
@@ -84,6 +113,7 @@
             android:launchMode="singleTask"
             android:stateNotNeeded="true"
             android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustNothing|stateHidden"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

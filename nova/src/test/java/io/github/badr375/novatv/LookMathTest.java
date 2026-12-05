@@ -12,23 +12,24 @@ public class LookMathTest {
     private static final float E = 0.01f;
 
     @Test
-    public void defaultFiveColumnGridIsApplesGrid() {
-        float[] g = LookMath.grid(960, 5, 100, 40, false);
-        assertEquals("Apple's 40 pt gap", 20f, g[3], E);
-        assertEquals("Apple's 320 pt tiles", 160f, g[1], E);
-        assertEquals(90f, g[2], E);
-        assertEquals("the safe area", 40f, g[0], E);
+    public void defaultGridIsTheReferenceHomeScreen() {
+        float[] g = LookMath.grid(6, 100, 40, true);
+        assertEquals("first tile at x 59", 59f, g[0], E);
+        assertEquals("167 px tiles", 167f, g[1], E);
+        assertEquals("100 px tall (5:3)", 100.2f, g[2], E);
+        assertEquals("32 px apart", 32f, g[3], E);
+        assertEquals("tile x of the sixth column", 1054f, g[0] + 5 * (g[1] + g[3]), E);
     }
 
     @Test
-    public void gridStaysCentredAndWithinTheSafeArea() {
+    public void gridStaysCentred() {
         for (int cols = 2; cols <= 9; cols++) {
             for (int size = 0; size <= 100; size += 25) {
-                float[] g = LookMath.grid(960, cols, size, 70, true);
+                float[] g = LookMath.grid(cols, size, 70, true);
                 int c = LookMath.columns(cols);
                 float right = g[0] + c * g[1] + (c - 1) * g[3];
-                assertEquals(960f - right, g[0], E);
-                assertTrue(g[0] >= LookMath.SAFE_SIDE - E);
+                assertEquals(LookMath.DESIGN_W - right, g[0], E);
+                assertTrue(g[0] >= LookMath.HOME_SIDE - E);
             }
         }
         assertEquals(4, LookMath.columns(1));
@@ -36,19 +37,33 @@ public class LookMathTest {
     }
 
     @Test
+    public void homeRowsSitWhereTheReferenceHasThem() {
+        assertEquals("Top Row tiles at y 550", 550f, LookMath.dockY(100), E);
+        assertEquals("tray from y 526", 526f, LookMath.dockY(100) - LookMath.TRAY_PAD_Y, E);
+        assertEquals("grid peeks at y 702", 702f, LookMath.gridY(), E);
+        assertEquals("156 px rows", 156f, LookMath.rowPitch(100), E);
+        assertEquals("the grid moves up 486 px", -486f, LookMath.gridShift(100, 0), E);
+        assertEquals(-486f, LookMath.gridShift(100, 2), E);
+        float deeper = LookMath.gridShift(100, 5);
+        assertTrue("later rows scroll further", deeper < -486f);
+        float rowTop = LookMath.gridY() + 5 * LookMath.rowPitch(100) + deeper;
+        assertTrue("and stay on screen", rowTop + 100 <= LookMath.DESIGN_H);
+    }
+
+    @Test
     public void shapesAndRadiiAreConcentric() {
         assertEquals(0.6f, LookMath.aspect(true), E);
         assertEquals(0.5625f, LookMath.aspect(false), E);
-        float tile = LookMath.tileRadius(90, 50);
-        assertEquals(10.8f, tile, E);
-        assertEquals(tile + 16, LookMath.concentric(tile, 16), E);
-        assertTrue(LookMath.tileRadius(90, 0) < tile && LookMath.tileRadius(90, 100) > tile);
+        float tile = LookMath.tileRadius(100, 50);
+        assertEquals("the reference 15 px corners", 15f, tile, E);
+        assertEquals("the tray's 39 px", tile + 24, LookMath.concentric(tile, LookMath.TRAY_PAD_Y), E);
+        assertTrue(LookMath.tileRadius(100, 0) < tile && LookMath.tileRadius(100, 100) > tile);
     }
 
     @Test
     public void focusAndTimingFollowTheirSliders() {
-        assertEquals(1.09f, LookMath.focusScale(50), E);
-        assertEquals(1.04f, LookMath.focusScale(-5), E);
+        assertEquals("the reference 1.19", 1.19f, LookMath.focusScale(50), E);
+        assertEquals(1.09f, LookMath.focusScale(-5), E);
         assertEquals(1f, LookMath.durationScale(50), E);
         assertEquals(2f, LookMath.durationScale(0), E);
         assertEquals(0.5f, LookMath.durationScale(100), E);

@@ -5,8 +5,8 @@ import java.util.List;
 
 /**
  * The arithmetic behind the appearance settings: grid geometry, concentric radii, focus scale, timing and
- * wallpaper ids. Pure Java, so every rule is unit-tested. Sizes are dp on a 960 x 540 dp canvas
- * (Apple's 1080p points / 2); sliders are 0..100.
+ * wallpaper ids. Pure Java, so every rule is unit-tested. Home Screen sizes are pixels of the 1280 x 720 reference
+ * screens, scaled to the real screen; sliders are 0..100.
  */
 final class LookMath {
     private LookMath() {
@@ -41,9 +41,16 @@ final class LookMath {
         return clamp(value, MIN_COLUMNS, MAX_COLUMNS);
     }
 
-    /** Gap between tiles. Spacing 40 gives Apple's 40 pt (20 dp). */
-    static float gapDp(int spacing) {
-        return lerp(12f, 32f, clamp(spacing, 0, 100) / 100f);
+    /** The reference canvas: every Home Screen size is in pixels of a 1280 x 720 screen, scaled to the real one. */
+    static final float DESIGN_W = 1280f;
+    static final float DESIGN_H = 720f;
+
+    /** Left edge of the first tile at Tile Size 100, as in the reference Home Screen. */
+    static final float HOME_SIDE = 59f;
+
+    /** Gap between tiles, in design pixels. Spacing 40 gives the reference 32 px. */
+    static float gapPx(int spacing) {
+        return lerp(12f, 62f, clamp(spacing, 0, 100) / 100f);
     }
 
     /** Height over width of a tile: 16:9 for TV banners, or the 5:3 of tvOS app icons. */
@@ -52,24 +59,63 @@ final class LookMath {
     }
 
     /**
-     * Grid geometry, {sideDp, tileWidthDp, tileHeightDp, gapDp}, for a screen widthDp wide. Tile size 100 fills the
-     * safe area; 0 uses 80% of it. The grid is centred. With 5 columns, size 100 and spacing 40, tiles are Apple's
-     * 320 pt (160 dp) with 40 pt gaps.
+     * Home Screen grid, {side, tileWidth, tileHeight, gap} in design pixels. Tile size 100 fills the width between the
+     * reference margins; 0 uses 80% of it. The grid is centred. With 6 columns, size 100, spacing 40 and the 5:3 shape
+     * this is the reference: 167 x 100 tiles, 32 px apart, the first at x 59.
      */
-    static float[] grid(float widthDp, int columns, int tileSize, int spacing, boolean classic) {
+    static float[] grid(int columns, int tileSize, int spacing, boolean classic) {
         int cols = columns(columns);
-        float gap = gapDp(spacing);
-        float avail = widthDp - 2 * SAFE_SIDE;
+        float gap = gapPx(spacing);
+        float avail = DESIGN_W - 2 * HOME_SIDE;
         float used = avail * lerp(0.8f, 1f, clamp(tileSize, 0, 100) / 100f);
         float tileW = (used - (cols - 1) * gap) / cols;
         float tileH = tileW * aspect(classic);
-        float side = (widthDp - (cols * tileW + (cols - 1) * gap)) / 2f;
+        float side = (DESIGN_W - (cols * tileW + (cols - 1) * gap)) / 2f;
         return new float[]{side, tileW, tileH, gap};
     }
 
-    /** Tile corner radius: 12% of the tile height, scaled by the Corner Radius setting (50 = 1x, 0..100 = 0.4x..1.6x). */
+    /** The glass tray behind the Top Row reaches this far past the tiles: 28 px at the sides, 24 above and below. */
+    static final float TRAY_PAD_X = 28f;
+    static final float TRAY_PAD_Y = 24f;
+    /** Bottom of the tray, fixed whatever the tile size: 46 px above the bottom edge. */
+    static final float TRAY_BOTTOM = 674f;
+    /** Where the tray sits while the grid is in view: the Top Row stays visible at the top. */
+    static final float TRAY_TOP_IN_GRID = 40f;
+
+    /** Top Row tile y for a tile height. 550 for the reference 100 px tiles. */
+    static float dockY(float tileH) {
+        return TRAY_BOTTOM - TRAY_PAD_Y - tileH;
+    }
+
+    /** First grid row: 28 px under the tray (702 in the reference, peeking at the bottom edge). */
+    static float gridY() {
+        return TRAY_BOTTOM + 28f;
+    }
+
+    /** Grid row pitch: tile plus room for its name. 156 in the reference. */
+    static float rowPitch(float tileH) {
+        return tileH + 56f;
+    }
+
+    /**
+     * How far the Home Screen moves up for a grid row, in design pixels (negative): the reference -486 for the first
+     * rows, then a row at a time so the focused row and its name stay on screen.
+     */
+    static float gridShift(float tileH, int row) {
+        float base = TRAY_TOP_IN_GRID - (dockY(tileH) - TRAY_PAD_Y);
+        float rowTop = gridY() + row * rowPitch(tileH) + base;
+        float bottom = rowTop + tileH + 40f;
+        float limit = DESIGN_H - 12f;
+        if (bottom > limit) base -= bottom - limit;
+        return base;
+    }
+
+    /**
+     * Tile corner radius: 15% of the tile height (the reference 15 px), scaled by the Corner Radius setting
+     * (50 = 1x, 0..100 = 0.4x..1.6x).
+     */
     static float tileRadius(float tileHeight, int radiusSetting) {
-        return tileHeight * 0.12f * radiusScale(radiusSetting);
+        return tileHeight * 0.15f * radiusScale(radiusSetting);
     }
 
     static float radiusScale(int radiusSetting) {
@@ -81,9 +127,9 @@ final class LookMath {
         return childRadius + padding;
     }
 
-    /** Focus scale: Focus Zoom 0..100 gives 1.04..1.14; 50 is tvOS's 1.09 for 16:9 content. */
+    /** Focus scale: Focus Zoom 0..100 gives 1.09..1.29; 50 is the reference 1.19 of a focused Home Screen icon. */
     static float focusScale(int zoom) {
-        return lerp(1.04f, 1.14f, clamp(zoom, 0, 100) / 100f);
+        return lerp(1.09f, 1.29f, clamp(zoom, 0, 100) / 100f);
     }
 
     /** Duration multiplier: Animation Speed 50 is 1x, 0 is 2x slower, 100 is 2x faster. */

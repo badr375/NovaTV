@@ -1,0 +1,44 @@
+plugins {
+    // The same Android Gradle Plugin as launcher/, so one SDK set-up builds both.
+    id 'com.android.application' version '8.5.2'
+}
+
+// NovaTV: a tvOS-inspired home screen, installed as a separate app with its own package, so it never replaces
+// com.gathin.tvhome or the TV's own launcher. No dependencies: plain framework views, so the APK stays small and
+// starts fast on a 1 GB TV.
+android {
+    namespace 'io.github.badr375.novatv'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.badr375.novatv'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Sideloaded, never published: signed with the debug key, as :app is.
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        lintConfig file('lint.xml')
+    }
+}
+
+dependencies {
+    // Test only (never in the APK): plain JVM tests for the layout, navigation and colour logic.
+    testImplementation 'junit:junit:4.13.2'
+}

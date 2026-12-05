@@ -1,0 +1,17 @@
+// NovaTV is its own Gradle project, kept out of launcher/'s build (which is the launcher app alone).
+// It has no wrapper of its own: build it with the launcher's, `launcher/gradlew -p nova <tasks>`.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "novatv"

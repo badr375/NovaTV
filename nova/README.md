@@ -74,6 +74,9 @@ adb connect <tv ip>
 adb install -r nova/build/outputs/apk/release/novatv-release.apk
 ```
 
+CI runs the same three tasks in [`.github/workflows/nova.yml`](../.github/workflows/nova.yml) on every change under
+`nova/`, and uploads no APK.
+
 Then open **NovaTV** from the TV's app row. To remove it: `adb uninstall io.github.badr375.novatv` (or uninstall it
 in the TV's settings), which leaves the TV exactly as it was.
 

@@ -23,7 +23,7 @@ final class Backdrop extends View {
         super(c);
     }
 
-    void setBitmap(Bitmap b, boolean crossfade) {
+    void setBitmap(Bitmap b, boolean crossfade, long durationMs) {
         if (anim != null) anim.cancel();
         previous = crossfade ? bitmap : null;
         bitmap = b;
@@ -33,7 +33,8 @@ final class Backdrop extends View {
             return;
         }
         anim = ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(450);
+        anim.setDuration(durationMs);
+        anim.setInterpolator(Look.SMOOTH);
         anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator a) {

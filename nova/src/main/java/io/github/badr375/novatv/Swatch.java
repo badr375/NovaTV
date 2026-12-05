@@ -27,7 +27,7 @@ final class Swatch extends View {
         this.id = id;
         radius = Ui.dp(c, 10);
         ring.setStyle(Paint.Style.STROKE);
-        ring.setColor(Ui.WHITE);
+        ring.setColor(0xFFFFFFFF);
         fill.setColor(0xFF2C2C2E);
         setFocusable(true);
         setClickable(true);
@@ -69,10 +69,11 @@ final class Swatch extends View {
         } else {
             canvas.drawRect(dst, fill);
         }
-        if (chosen || isFocused()) {
-            float stroke = Ui.dp(getContext(), isFocused() ? 3 : 2);
+        if (chosen) {
+            // The chosen wallpaper wears a ring in the label colour; focus is shown by lift, not by a ring.
+            float stroke = Ui.dp(getContext(), 2.5f);
+            ring.setColor(Look.get().light ? 0xFF1C1C1E : 0xFFFFFFFF);
             ring.setStrokeWidth(stroke);
-            ring.setAlpha(isFocused() ? 255 : 200);
             dst.inset(stroke / 2f, stroke / 2f);
             canvas.drawRoundRect(dst, radius - stroke / 2f, radius - stroke / 2f, ring);
         }

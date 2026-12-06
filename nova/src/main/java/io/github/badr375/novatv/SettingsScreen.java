@@ -170,6 +170,7 @@ final class SettingsScreen extends Screen {
         scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setPadding(0, Px.i(8), 0, Px.i(40));
+        glassScroll(scroll);
         if (p == WALLPAPER || p == IMPORTED) {
             cards = new FrameLayout(nova);
             cards.setClipChildren(false);
@@ -270,6 +271,12 @@ final class SettingsScreen extends Screen {
                 topShelf();
                 break;
             case GLASS:
+                choice(R.string.set_glass_variant, s(R.string.glass_variant_sub), Look.K_GLASS, Look.GLASSES,
+                        new int[]{R.string.glass_regular, R.string.glass_clear}, false, false);
+                choice(R.string.set_rendering, s(R.string.rendering_sub), Look.K_RENDER, Look.RENDERS,
+                        new int[]{R.string.rendering_auto, R.string.rendering_full, R.string.rendering_optimized},
+                        false, false);
+                performance();
                 number(R.string.set_transparency, Look.K_TRANSPARENCY, 0, 100, 10, look.transparency, "%", false);
                 number(R.string.set_blur, Look.K_BLUR, 0, 100, 10, look.blur, "%", false);
                 toggle(R.string.set_edges, Look.K_EDGES, look.edges);
@@ -578,6 +585,35 @@ final class SettingsScreen extends Screen {
         lp.topMargin = Px.i(18);
         lp.leftMargin = Px.i(4);
         rows.addView(notice, lp);
+    }
+
+    /** What this TV measured: frame times while NovaTV moved, and memory now. OK starts a new measurement. */
+    private void performance() {
+        final SettingRow r = row(s(R.string.performance), null);
+        showPerformance(r);
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (nova.perf() != null) nova.perf().reset();
+                showPerformance(r);
+                nova.showToast(s(R.string.performance_reset));
+            }
+        });
+    }
+
+    private void showPerformance(SettingRow r) {
+        float[] f = nova.perf() != null ? nova.perf().frames() : new float[]{0, 0, 0, 0, 0};
+        float[] m = PerfMonitor.memory();
+        String mode = s(Glass.lensing() ? R.string.rendering_full : R.string.rendering_optimized)
+                + (Glass.degraded() ? " (" + s(R.string.rendering_auto_slow) + ")" : "");
+        if (f[0] < 30) {
+            r.value(mode);
+            r.setSubtitle(s(R.string.performance_none, Math.round(m[0]), Math.round(m[1])));
+        } else {
+            r.value(String.format(java.util.Locale.getDefault(), "%.1f ms", f[1]));
+            r.setSubtitle(s(R.string.performance_sub, Math.round(f[0]), f[1], f[2], f[3], f[4], Math.round(m[0]),
+                    Math.round(m[1]), Math.round(m[2]), mode));
+        }
     }
 
     private void apps() {

@@ -90,7 +90,7 @@ Rows show their value; OK changes it; numbers also move with Left and Right. Bac
 | Wallpaper | Eight scenes, your photos, Import Images, Add Photo |
 | Home Screen | Columns (4 to 7), Tile Size, Spacing, Corner Radius, Tile Shape (5:3 or 16:9), App Names, Top Row Style |
 | Top Shelf | Artwork (Per App, Wallpaper, App Banner), When an App Has No Artwork (Scenery, App Banner, Wallpaper), Titles, Motion (Slow Pan or Still), Dimming, Movie Database, Imported Artwork, Reset All Top Shelf Artwork |
-| Glass | Transparency, Blur, Edge Highlights |
+| Glass | Liquid Glass (Regular or Clear), Rendering (Automatic, Full, Optimized), Performance (measured frame times and memory), Transparency, Blur, Edge Highlights |
 | Motion | Animation Speed, Focus Zoom, Light Sweep, Shadows, Reduce Motion |
 | Clock | Show, Position, 12/24-hour, Weight |
 | Apps | Show Hidden Apps, Reset App Layout |
@@ -125,8 +125,10 @@ Artwork: Wallpaper.
 ## How it stays light
 
 - Plain framework views, no dependencies, no WebView. The test build is about 2.5 MB, mostly the scenery.
-- **Liquid Glass without real-time blur.** What is behind the glass (the Top Shelf image or the wallpaper) is blurred
-  once, at a small size; every glass surface draws its part of it, re-toned, with a specular edge.
+- **Liquid Glass without real-time blur.** What is behind the glass (the Top Shelf image, the wallpaper or the open
+  page) is softened once, at a quarter size. Each glass surface bends it through a precomputed lens mesh, strongest
+  at the rim, re-toned to what is behind it, with a rim light that follows the focus. Optimized rendering drops the
+  lens; Automatic does so by itself if frames run slow. See [DESIGN.md](DESIGN.md#032-liquid-glass).
 - Scenery: 15 photographs at 1280 x 720 in WebP, 1.4 MB in all, decoded only when an app needs one.
 - **The Top Shelf is rendered once per app** on a background thread into one screen-sized bitmap, with two tiny
   blurred copies (the glass frost and the grid backdrop). At most four are kept (about 15 MB). The Slow Pan runs only

@@ -137,6 +137,24 @@ final class Wallpapers {
      * The tiny blurred copy all glass samples from: halved step by step (each step averages 2 x 2 pixels) down to
      * width / {@link LookMath#frostDivisor}, then box-blurred. One-time cost per wallpaper or Blur change.
      */
+    /**
+     * The backdrop of Regular Liquid Glass: a quarter-size copy (320 x 180 at 720p, 225 KB) softened by a box blur
+     * whose radius follows the Blur setting (about 4 to 24 screen pixels). Made once per backdrop.
+     */
+    static Bitmap soften(Bitmap src, int blur) {
+        if (src == null || src.isRecycled()) return null;
+        int w = Math.max(16, src.getWidth() / 4), h = Math.max(9, src.getHeight() / 4);
+        Bitmap small = Bitmap.createScaledBitmap(src, w, h, true);
+        int[] px = new int[w * h];
+        small.getPixels(px, 0, w, 0, 0, w, h);
+        int radius = Math.max(1, Math.round(LookMath.lerp(1f, 6f, LookMath.clamp(blur, 0, 100) / 100f)));
+        Colors.boxBlur(px, w, h, radius, 3);
+        Bitmap out = small.isMutable() && small != src ? small
+                : Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        out.setPixels(px, 0, w, 0, 0, w, h);
+        return out;
+    }
+
     static Bitmap frost(Bitmap src, int blur) {
         int targetW = Math.max(16, src.getWidth() / LookMath.frostDivisor(blur));
         Bitmap cur = src;

@@ -65,6 +65,71 @@ abstract class Screen extends FrameLayout {
     void closed() {
         for (TextView t : clocks) nova.unregisterClock(t);
         clocks.clear();
+        removeCallbacks(snapshot);
+        Glass.pop(this);
+    }
+
+    // ------------------------------------------------------------------------------ glass backdrop
+
+    private Scene scene;
+    private final Bitmap[] shots = new Bitmap[2];
+    private int shot;
+    private int snapshotGeneration;
+
+    private final Runnable snapshot = new Runnable() {
+        @Override
+        public void run() {
+            takeSnapshot();
+        }
+    };
+
+    /** Glass rows that scroll redraw against the backdrop behind their new position. */
+    static void glassScroll(final android.widget.ScrollView scroll) {
+        scroll.getViewTreeObserver().addOnScrollChangedListener(new android.view.ViewTreeObserver
+                .OnScrollChangedListener() {
+            @Override
+            public void onScrollChanged() {
+                Glass.invalidateAll();
+            }
+        });
+    }
+
+    /** Glass on this page bends this page's backdrop: a half-size picture of it, taken when it settles. */
+    void scheduleSnapshot(long delay) {
+        removeCallbacks(snapshot);
+        postDelayed(snapshot, delay);
+    }
+
+    private void takeSnapshot() {
+        if (scene == null || scene.getWidth() <= 0 || !isAttachedToWindow()) return;
+        int w = Math.max(16, scene.getWidth() / 2), h = Math.max(9, scene.getHeight() / 2);
+        // Two buffers, used in turn: the one glass is drawing from is never written.
+        shot = 1 - shot;
+        Bitmap b = shots[shot];
+        if (b == null || b.getWidth() != w || b.getHeight() != h) {
+            b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            shots[shot] = b;
+        }
+        Canvas c = new Canvas(b);
+        c.drawColor(0xFF000000);
+        c.scale(w / (float) scene.getWidth(), h / (float) scene.getHeight());
+        scene.draw(c);
+        final Bitmap sharp = b;
+        final int blur = look.blur;
+        final int gen = ++snapshotGeneration;
+        nova.background(new Runnable() {
+            @Override
+            public void run() {
+                final Bitmap soft = Wallpapers.soften(sharp, blur);
+                final Bitmap frost = Wallpapers.frost(sharp, blur);
+                nova.onMain(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen == snapshotGeneration && isAttachedToWindow()) Glass.push(Screen.this, sharp, soft, frost);
+                    }
+                });
+            }
+        });
     }
 
     String s(int id) {
@@ -87,8 +152,11 @@ abstract class Screen extends FrameLayout {
      */
     Scene backdrop(boolean sharp) {
         Scene b = new Scene(sharp);
+        scene = b;
         b.setImage(sharp ? nova.shelfImage() : nova.screenBackdrop());
         addView(b, 0, new LayoutParams(-1, -1));
+        // Until the first picture is ready, glass here bends nothing rather than Home's backdrop.
+        Glass.push(this, null, null, null);
         return b;
     }
 
@@ -131,23 +199,29 @@ abstract class Screen extends FrameLayout {
                 anim.start();
             }
             invalidate();
+            scheduleSnapshot(previous != null ? look.ms(600) + 60 : 0);
         }
 
         /** Extra darkening (the Dimming setting), 0..1. */
         void setDim(float d) {
+            if (dim == d) return;
             dim = d;
             invalidate();
+            scheduleSnapshot(120);
         }
 
         /** Where a wider image is cropped, 0..1 across. */
         void setFocusX(float fx) {
+            if (focusX == fx) return;
             focusX = fx;
             invalidate();
+            scheduleSnapshot(120);
         }
 
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
+            scheduleSnapshot(0);
             shade.setShader(new LinearGradient(0, h, 0, 0, new int[]{0xC7000000, 0x59000000, 0x00000000},
                     new float[]{0f, 0.34f, 0.58f}, Shader.TileMode.CLAMP));
             side.setShader(new LinearGradient(0, 0, w * 0.48f, 0, 0x52000000, 0x00000000, Shader.TileMode.CLAMP));

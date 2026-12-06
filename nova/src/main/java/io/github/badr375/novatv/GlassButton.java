@@ -134,6 +134,8 @@ class GlassButton extends GlassView {
         setScaleX(s);
         setScaleY(s);
         setTranslationZ(Look.get().shadows ? Px.f(focusLiftPx) * f : 0f);
+        // Focused glass bends light a little more, as it lifts towards the viewer.
+        setLens(1f + 0.25f * f);
         for (Tint t : tints) t.apply(f);
         invalidate();
     }

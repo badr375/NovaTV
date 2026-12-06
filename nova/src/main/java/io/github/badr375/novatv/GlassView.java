@@ -69,8 +69,60 @@ class GlassView extends FrameLayout {
         glass.setSize(w, h, radius, Ui.density(getContext()));
     }
 
+    private float appear = 1f;
+    private float lens = 1f;
+    private android.animation.ValueAnimator materialize;
+
+    /** How strongly this glass bends light: focused controls bend a little more. */
+    void setLens(float value) {
+        if (lens == value) return;
+        lens = value;
+        invalidate();
+    }
+
+    /**
+     * Brings the glass in the way Liquid Glass appears: the lens bends light in from flat, the tint and the rim
+     * come up with it. Nothing runs once it has arrived.
+     */
+    void materialize(long duration) {
+        if (materialize != null) materialize.cancel();
+        if (Look.get().reduceMotion) {
+            appear = 1f;
+            invalidate();
+            return;
+        }
+        materialize = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        materialize.setDuration(duration);
+        materialize.setInterpolator(Look.SHEET);
+        materialize.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(android.animation.ValueAnimator a) {
+                appear = (float) a.getAnimatedValue();
+                invalidate();
+            }
+        });
+        appear = 0f;
+        materialize.start();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (materialize != null) materialize.cancel();
+        appear = 1f;
+        super.onDetachedFromWindow();
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
-        glass.draw(canvas, this, lift);
+        glass.draw(canvas, this, lift, appear, lens);
+    }
+
+    /** Materializes every glass surface in a panel that has just been opened. */
+    static void materializeAll(View v, long duration) {
+        if (v instanceof GlassView) ((GlassView) v).materialize(duration);
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) materializeAll(g.getChildAt(i), duration);
+        }
     }
 }

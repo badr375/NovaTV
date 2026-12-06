@@ -98,6 +98,9 @@ public final class NovaActivity extends Activity {
     private String shelfPkg;
     private int shelfGeneration;
     private Bitmap wallpaperDeep;
+    private Bitmap wallpaperSoft;
+    private boolean glassGrid;
+    private PerfMonitor perf;
     private boolean fullScreen;
     private final List<TextView> clocks = new ArrayList<>();
     private int statusCount = 1;
@@ -239,6 +242,17 @@ public final class NovaActivity extends Activity {
         homeMode = isHomeIntent(getIntent());
         buildViews();
         setContentView(root);
+        // In panels and pages the light follows Android's focus, as on the Home Screen it follows the tiles.
+        root.getViewTreeObserver().addOnGlobalFocusChangeListener(new android.view.ViewTreeObserver
+                .OnGlobalFocusChangeListener() {
+            @Override
+            public void onGlobalFocusChanged(View oldFocus, View newFocus) {
+                if (newFocus == null) return;
+                int[] at = new int[2];
+                newFocus.getLocationInWindow(at);
+                Glass.lightToward(at[0] + newFocus.getWidth() / 2f, true);
+            }
+        });
         root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
@@ -279,6 +293,8 @@ public final class NovaActivity extends Activity {
         updateNetwork();
         watchNetwork(true);
         shelfStore.setStream(new File(getCacheDir(), "stream"), new SecretStore(this).has());
+        if (perf == null) perf = new PerfMonitor(this);
+        perf.start(getWindow());
         updatePanning();
     }
 
@@ -289,6 +305,7 @@ public final class NovaActivity extends Activity {
         } catch (IllegalArgumentException ignored) {
         }
         watchNetwork(false);
+        if (perf != null) perf.stop(getWindow());
         shelfView.setPanning(false);
         // Phone Upload never outlives the screen it was started from.
         Overlay o = top();
@@ -510,7 +527,9 @@ public final class NovaActivity extends Activity {
     }
 
     private void applyMaterial() {
-        Glass.setMaterial(look.light, LookMath.glassTone(look.transparency, look.light), look.edges);
+        Glass.setMaterial(look.light, "clear".equals(look.glass), look.transparency, look.edges);
+        Glass.setRender("full".equals(look.render) ? Glass.RENDER_FULL
+                : "optimized".equals(look.render) ? Glass.RENDER_OPTIMIZED : Glass.RENDER_AUTO);
     }
 
     /**
@@ -802,6 +821,17 @@ public final class NovaActivity extends Activity {
         }
         long fade = look.ms(350);
         shelfView.setGrid(inGrid, animate);
+        if (inGrid != glassGrid) {
+            glassGrid = inGrid;
+            useFrost(shelfView.current());
+        }
+        // The light leans towards the focus, as Liquid Glass highlights follow the light around them.
+        if (fSection == GridNav.STATUS) {
+            Glass.lightToward(screenW, animate);
+        } else if (pkg != null) {
+            int col = inDock ? fIndex : fIndex % look.columns;
+            Glass.lightToward(tileX(col) + tileW / 2f, animate);
+        }
         float chrome = inGrid ? 0f : 1f;
         titleBox.animate().alpha(chrome).setDuration(fade).start();
         shelfHint.animate().alpha(inGrid || fullScreen || fSection == GridNav.STATUS || moveMode ? 0f : 1f)
@@ -1106,12 +1136,25 @@ public final class NovaActivity extends Activity {
         refreshShelf(true);
     }
 
-    /** The glass samples what is behind it: the Top Shelf image, or the wallpaper. */
+    /**
+     * What Home's glass bends: the Top Shelf image (or the wallpaper) sharp, softened and tiny; in the grid, the
+     * blurred backdrop the grid shows.
+     */
     private void useFrost(ShelfRenderer.Shelf s) {
-        Bitmap f = s != null && s.frost != null ? s.frost : frost;
         int w = screenW > 0 ? screenW : getResources().getDisplayMetrics().widthPixels;
         int h = screenH > 0 ? screenH : getResources().getDisplayMetrics().heightPixels;
-        Glass.setFrost(f, w, h);
+        Glass.setScreen(w, h);
+        Bitmap sharp = s != null ? s.image : wallpaper;
+        Bitmap soft = s != null && s.soft != null ? s.soft : wallpaperSoft;
+        Bitmap f = s != null && s.frost != null ? s.frost : frost;
+        if (fSection == HomeLayout.GRID) {
+            Bitmap deep = s != null && s.deep != null ? s.deep : wallpaperDeep;
+            if (deep != null) {
+                sharp = deep;
+                soft = deep;
+            }
+        }
+        Glass.setBase(sharp, soft, f);
     }
 
     private void updatePanning() {
@@ -1140,6 +1183,15 @@ public final class NovaActivity extends Activity {
 
     ShelfStore shelfStore() {
         return shelfStore;
+    }
+
+    PerfMonitor perf() {
+        return perf;
+    }
+
+    /** Automatic rendering found frames running slow and dropped the lens (Settings › Glass shows it). */
+    void glassDegraded() {
+        showToast(getString(R.string.glass_degraded));
     }
 
     AppCatalog.App app(String pkg) {
@@ -1428,7 +1480,29 @@ public final class NovaActivity extends Activity {
                     .setInterpolator(Look.SHEET).start();
         }
         if (first != null) first.requestFocus();
+        // Liquid Glass appears by bending light in, not by fading.
+        GlassView.materializeAll(panel, look.ms(kind == OV_SCREEN ? 480 : 380));
+        if (kind == OV_SCREEN) {
+            // The page covers Home completely: stop drawing Home under it (no overdraw on the TV's GPU).
+            main.postDelayed(hideHome, look.ms(340));
+        }
         updatePanning();
+    }
+
+    private final Runnable hideHome = new Runnable() {
+        @Override
+        public void run() {
+            Overlay o = top();
+            if (o != null && o.screen != null) setHomeVisible(false);
+        }
+    };
+
+    private void setHomeVisible(boolean on) {
+        int v = on ? View.VISIBLE : View.INVISIBLE;
+        for (View h : new View[]{backdrop, shelfView, titleBox, shelfHint, board, capsule}) {
+            if (h != null && h.getVisibility() != v) h.setVisibility(v);
+        }
+        if (on) Glass.invalidateAll();
     }
 
     private void popOverlay(boolean animate) {
@@ -1437,6 +1511,12 @@ public final class NovaActivity extends Activity {
         View f = o.panel.findFocus();
         if (f != null) f.clearFocus();
         if (o.screen != null) o.screen.closed();
+        boolean screenLeft = false;
+        for (Overlay left : overlays) if (left.screen != null) screenLeft = true;
+        if (!screenLeft) {
+            main.removeCallbacks(hideHome);
+            setHomeVisible(true);
+        }
         if (o.kind == OV_CONTROL) capsule.animate().alpha(1f).setDuration(look.ms(200)).start();
         if (animate) {
             Exit.out(o.panel, o.kind == OV_SCREEN, look, new Runnable() {
@@ -2360,6 +2440,7 @@ public final class NovaActivity extends Activity {
                 Wallpapers.bakeScrim(b, light, photo);
                 final Bitmap f = Wallpapers.frost(b, blur);
                 final Bitmap deep = Wallpapers.frost(b, 100);
+                final Bitmap soft = Wallpapers.soften(b, blur);
                 final Bitmap wall = b;
                 final String usedId = used;
                 final float usedLuma = luma;
@@ -2374,6 +2455,7 @@ public final class NovaActivity extends Activity {
                         frost = f;
                         frostBlur = blur;
                         wallpaperDeep = deep;
+                        wallpaperSoft = soft;
                         shelfView.setWallpaperDeep(deep);
                         backdrop.setBitmap(wall, crossfade, look.ms(520));
                         applyMaterial();
@@ -2401,10 +2483,12 @@ public final class NovaActivity extends Activity {
             @Override
             public void run() {
                 final Bitmap f = Wallpapers.frost(wall, blur);
+                final Bitmap soft = Wallpapers.soften(wall, blur);
                 main.post(new Runnable() {
                     @Override
                     public void run() {
                         frost = f;
+                        wallpaperSoft = soft;
                         frostBlur = blur;
                         // Shelves keep frost built at the old Blur: render them again.
                         forgetAllShelves();

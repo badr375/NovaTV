@@ -52,11 +52,14 @@ final class ShelfView extends View {
 
     void show(ShelfRenderer.Shelf s, float dimAlpha, boolean animate) {
         if (s == current && dimAlpha == dim) return;
+        // A new image drifts again; then everything rests.
+        if (panOn && s != current) startDrift();
         if (fadeAnim != null) fadeAnim.cancel();
         previous = current;
         previousDim = dim;
         current = s;
         dim = dimAlpha;
+        reportRect();
         if (!animate || previous == current) {
             previous = null;
             fade = 1f;
@@ -78,6 +81,24 @@ final class ShelfView extends View {
         fadeAnim.start();
     }
 
+    /**
+     * Where the sharp Top Shelf image is drawn now: glass bends exactly what is behind it. Called whenever the pan or
+     * the grid zoom moves it, never from a draw.
+     */
+    private void reportRect() {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0) return;
+        if (current == null) {
+            Glass.setBaseRect(0, 0, w, h);
+            return;
+        }
+        float zoom = (panOn ? 1.06f : 1f) + 0.08f * grid;
+        float panX = panOn ? pan : 0.5f;
+        float ew = w * zoom, eh = h * zoom, slack = ew - w;
+        float x = -slack / 2f + (panX - 0.5f) * slack, y = -(eh - h) / 2f;
+        Glass.setBaseRect(x, y, x + ew, y + eh);
+    }
+
     /** 0 = Home, 1 = grid (blurred, dimmed, enlarged). */
     void setGrid(boolean on, boolean animate) {
         float target = on ? 1f : 0f;
@@ -94,31 +115,45 @@ final class ShelfView extends View {
             @Override
             public void onAnimationUpdate(ValueAnimator a) {
                 grid = (float) a.getAnimatedValue();
+                reportRect();
                 invalidate();
             }
         });
         gridAnim.start();
     }
 
-    /** The slow drift of Motion: Slow Pan. Runs only while the Home Screen is on screen. */
+    /**
+     * The slow drift of Motion: Slow Pan. It runs only while the Home Screen is on screen, and only for a while after
+     * each new image (24 s): at rest, nothing is drawn.
+     */
     void setPanning(boolean on) {
         on = on && !Look.get().reduceMotion;
         if (on == panOn) return;
         panOn = on;
         if (panAnim != null) panAnim.cancel();
         panAnim = null;
-        if (!on) return;
-        panAnim = ValueAnimator.ofFloat(0f, 1f);
-        panAnim.setDuration(45000);
-        panAnim.setRepeatCount(ValueAnimator.INFINITE);
-        panAnim.setRepeatMode(ValueAnimator.REVERSE);
+        if (on) startDrift();
+        reportRect();
+        invalidate();
+    }
+
+    private boolean driftRight = true;
+
+    private void startDrift() {
+        if (panAnim != null) panAnim.cancel();
+        float target = driftRight ? 0.85f : 0.15f;
+        driftRight = !driftRight;
+        panAnim = ValueAnimator.ofFloat(pan, target);
+        panAnim.setDuration(24000);
         panAnim.setInterpolator(Look.SMOOTH);
-        panAnim.setCurrentFraction(pan);
         panAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override
             public void onAnimationUpdate(ValueAnimator a) {
                 pan = (float) a.getAnimatedValue();
-                if (grid < 1f) invalidate();
+                if (grid < 1f) {
+                    reportRect();
+                    invalidate();
+                }
             }
         });
         panAnim.start();
@@ -128,6 +163,7 @@ final class ShelfView extends View {
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
         top.setShader(new LinearGradient(0, 0, 0, Px.f(260), 0x47000000, 0x00000000, Shader.TileMode.CLAMP));
+        reportRect();
     }
 
     private void drawImage(Canvas c, Bitmap b, int alpha, float zoom, float panX) {

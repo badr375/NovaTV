@@ -29,6 +29,10 @@ final class Look {
     static final String K_TRANSPARENCY = "look.transparency";
     static final String K_BLUR = "look.blur";
     static final String K_EDGES = "look.edges";
+    /** Liquid Glass variant: Regular (blurred, adaptive) or Clear (sharp, with a dimming layer). */
+    static final String K_GLASS = "look.glass";
+    /** Rendering: Automatic (full lensing, dropped if frames run slow), Full, or Optimized (no lens). */
+    static final String K_RENDER = "look.render";
     static final String K_SPEED = "look.speed";
     static final String K_ZOOM = "look.zoom";
     static final String K_SWEEP = "look.sweep";
@@ -41,7 +45,7 @@ final class Look {
 
     /** Every key Restore Default Appearance clears: appearance only, never the app layout. */
     static final List<String> APPEARANCE_KEYS = Arrays.asList(K_WALLPAPER, K_COLUMNS, K_CLOCK, K_APPEARANCE,
-            K_TILE_SIZE, K_SPACING, K_SHAPE, K_RADIUS, K_NAMES, K_TOP_SHELF, K_DOCK, K_TRANSPARENCY, K_BLUR, K_EDGES,
+            K_TILE_SIZE, K_SPACING, K_SHAPE, K_RADIUS, K_NAMES, K_TOP_SHELF, K_DOCK, K_TRANSPARENCY, K_BLUR, K_EDGES, K_GLASS, K_RENDER,
             K_SPEED, K_ZOOM, K_SWEEP, K_SHADOWS, K_REDUCE_MOTION, K_CLOCK_SHOW, K_CLOCK_PLACE, K_CLOCK_WEIGHT,
             K_PHOTO_LUMA, ShelfStore.K_MODE, ShelfStore.K_FALLBACK, ShelfStore.K_TITLES, ShelfStore.K_MOTION,
             ShelfStore.K_DIM);
@@ -50,6 +54,8 @@ final class Look {
     static final List<String> SHAPES = Arrays.asList("classic", "wide");
     static final List<String> NAMES = Arrays.asList("focus", "always", "never");
     static final List<String> DOCKS = Arrays.asList("glass", "clear", "none");
+    static final List<String> GLASSES = Arrays.asList("regular", "clear");
+    static final List<String> RENDERS = Arrays.asList("auto", "full", "optimized");
     static final List<String> CLOCK_SHOWS = Arrays.asList("timedate", "time", "off");
     static final List<String> CLOCK_PLACES = Arrays.asList("right", "left");
     static final List<String> CLOCK_FORMATS = Arrays.asList(ClockText.AUTO, ClockText.H12, ClockText.H24);
@@ -74,6 +80,8 @@ final class Look {
     int transparency = 50;
     int blur = 55;
     boolean edges = true;
+    String glass = "regular";
+    String render = "auto";
     int speed = 50;
     int zoom = 50;
     boolean sweep = true;
@@ -105,6 +113,8 @@ final class Look {
         transparency = p.getInt(K_TRANSPARENCY, 50);
         blur = p.getInt(K_BLUR, 55);
         edges = p.getBoolean(K_EDGES, true);
+        glass = pick(p.getString(K_GLASS, "regular"), GLASSES);
+        render = pick(p.getString(K_RENDER, "auto"), RENDERS);
         speed = p.getInt(K_SPEED, 50);
         zoom = p.getInt(K_ZOOM, 50);
         sweep = p.getBoolean(K_SWEEP, true);

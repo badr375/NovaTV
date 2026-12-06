@@ -30,6 +30,37 @@ it, so the photograph stays sharp. Over a streaming backdrop the title of what i
 58 px on two lines). Changing apps cross-fades the image (800 ms) and the text (out 160 ms, in 420 ms). The enlarged
 banner composition is shown only when App Banner is chosen.
 
+## 0.3.2: Liquid Glass
+
+Apple describes Liquid Glass (WWDC25 "Meet Liquid Glass"; HIG, Materials) as a lens rather than a blur: it bends and
+concentrates the light behind it, most strongly along its curved edge; highlights move with interaction and the
+material lights up from within when touched; its tint and shadow adapt to what is behind it; larger pieces are
+thicker and bend more; it appears by gradually increasing its lensing rather than by fading. It comes in two
+variants: Regular, which softens and re-tones the content behind it, and Clear, which stays highly translucent and
+needs a dimming layer (35%) over bright content. tvOS uses it for Top Shelf and Control Center.
+
+The MiTV-MOSR4 (MT5867, Mali-G31 MC1, Android 11, API 30) has neither `RenderEffect` (API 31) nor runtime shaders
+(AGSL, API 33), so NovaTV builds the lens from what Android 11 draws on the GPU:
+
+| Apple's property | How NovaTV draws it | Cost |
+| --- | --- | --- |
+| Refraction at the edge | A triangle mesh per glass size, dense along the rim ([`GlassOptics`](src/main/java/io/github/badr375/novatv/GlassOptics.java)). Each vertex samples the backdrop from a point moved inwards by a precomputed Snell's-law profile: a squircle bezel (y = (1 - (1 - x)^4)^1/4), index 1.5, the light's path through the glass included. Drawn with `Canvas.drawVertices` and a `BitmapShader`. | Mesh built once per size (LRU of 24, under 64 KB each); one textured draw per surface |
+| Thickness | Bezel = a quarter of the short side, 8 to 30 px; displacement up to 85% of it, so the tray and large panels bend more than pills | none |
+| Regular / Clear | Regular samples a quarter-size softened copy of the backdrop; Clear samples the sharp image, with the 35% dimming over bright content | one 320 x 180 bitmap per backdrop |
+| Adaptive tint | The backdrop's brightness under each surface (from the tiny frost copy) sets dimming and glow; light mode re-tones towards white | per redraw, no allocation |
+| Specular rim and reactive light | A sweep gradient along the rim, rotated towards a light that follows the focus (520 ms, then still), plus an inner glow | redraws only during the move |
+| Illuminate on interaction | Focused buttons lens 1.25x and lift | as focus |
+| Materialize | Panels and pages ramp their lensing from 0 to 1 while they open | as the opening animation |
+| Pages | Each page's glass bends that page's own backdrop: a half-size picture taken once it settles | two half-size buffers per open page |
+
+**Rendering.** Full is the lens above. Optimized draws the same tint, rim and light on a flat softened backdrop, with
+no mesh. Automatic starts on Full and, if a quarter of 90 consecutive frames take 25 ms or more (measured with
+Android's FrameMetrics), switches to Optimized for the session and says so. Settings › Glass › Performance shows the
+measured median, 95th and 99th percentile frame times and the app's memory (PSS, graphics and Java heap).
+
+**Idle.** Nothing redraws at rest: the Top Shelf's Slow Pan is one 24-second drift per image, then still; the light
+moves only when the focus moves; Home is hidden under full-screen pages so the GPU draws one screen, not two.
+
 What is not copied: Apple's icons, SF Pro and SF Symbols, the reference films and every logo. The icons are
 original line drawings on a 24-unit grid; the faces are Inter (text) and Anton (Top Shelf titles); the artwork is
 the TV's real app banners and the person's own images or TMDB backdrops.
@@ -109,7 +140,8 @@ tray padding. Panels 28; rows inside them 28 - 12 = 16; pills and switches fully
 **Materials.**
 - *Glass (regular).* Frost (the wallpaper blurred once at about 1/16 size) re-toned towards black (dark) or white
   (light), a faint white sheen, a specular edge brightest at the top-left with a softer echo at the bottom-right,
-  and an elevation shadow. Transparency and Blur are user settings.
+  and an elevation shadow. Transparency and Blur are user settings. (0.3.2 replaces the flat frost with the lens
+  described under "0.3.2: Liquid Glass".)
 - *Fill.* Inside glass: white at 8% (dark) or black at 5% (light). Focused: near-opaque white with dark content, lifted.
 
 **Motion.** Quick 150 ms, standard 260 ms, emphasised 380 ms; ease-out curve (0.2, 0, 0, 1); sheets and menus use the

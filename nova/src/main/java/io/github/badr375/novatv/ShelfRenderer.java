@@ -28,6 +28,9 @@ final class ShelfRenderer {
         final Bitmap frost;
         final Bitmap deep;
 
+        /** The softened copy Regular Liquid Glass bends. */
+        Bitmap soft;
+
         Shelf(String key, Bitmap image, Bitmap frost, Bitmap deep) {
             this.key = key;
             this.image = image;
@@ -37,7 +40,7 @@ final class ShelfRenderer {
 
         int bytes() {
             int b = 0;
-            for (Bitmap x : new Bitmap[]{image, frost, deep}) if (x != null) b += x.getByteCount();
+            for (Bitmap x : new Bitmap[]{image, frost, deep, soft}) if (x != null) b += x.getByteCount();
             return b;
         }
     }
@@ -62,7 +65,9 @@ final class ShelfRenderer {
             image = null;
         }
         if (image == null) return null;
-        return new Shelf(e.key(), image, Wallpapers.frost(image, blur), Wallpapers.frost(image, 100));
+        Shelf shelf = new Shelf(e.key(), image, Wallpapers.frost(image, blur), Wallpapers.frost(image, 100));
+        shelf.soft = Wallpapers.soften(image, blur);
+        return shelf;
     }
 
     /**

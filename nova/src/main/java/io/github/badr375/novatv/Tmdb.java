@@ -129,6 +129,53 @@ final class Tmdb {
         return parseDetails(get(path));
     }
 
+    /**
+     * The streaming services TMDB knows in {@code region} (data from JustWatch), for movies or TV: the raw answer,
+     * cached by the caller for a week.
+     */
+    String providersJson(String type, String region) throws Failure {
+        return get("/watch/providers/" + (TV.equals(type) ? TV : MOVIE) + "?watch_region=" + enc(region)
+                + "&language=" + enc(language));
+    }
+
+    /**
+     * The most popular titles that {@code provider} streams in {@code region} (subscription, free or with ads), one
+     * page, adult titles excluded. Availability data from JustWatch.
+     */
+    List<Result> discover(String type, int provider, String region) throws Failure {
+        String t = TV.equals(type) ? TV : MOVIE;
+        String path = "/discover/" + t + "?include_adult=false&page=1&sort_by=popularity.desc&watch_region="
+                + enc(region) + "&with_watch_providers=" + provider + "&with_watch_monetization_types="
+                + enc("flatrate|free|ads") + "&language=" + enc(language);
+        return parseResults(get(path), t);
+    }
+
+    /** Provider names, normalised ({@link #normalise}), to their ids. */
+    static java.util.Map<String, Integer> parseProviders(String body) {
+        java.util.Map<String, Integer> out = new java.util.HashMap<>();
+        for (Object o : Json.list(Json.object(Json.parse(body)).get("results"))) {
+            Map<String, Object> m = Json.object(o);
+            String name = Json.str(m, "provider_name");
+            double id = Json.num(m, "provider_id", -1);
+            if (name == null || id <= 0) continue;
+            String key = normalise(name);
+            if (!key.isEmpty() && !out.containsKey(key)) out.put(key, (int) id);
+        }
+        return out;
+    }
+
+    /** "Disney+" and "Disney Plus" alike: lower case letters and digits only, "+" spelt "plus". */
+    static String normalise(String name) {
+        if (name == null) return "";
+        String n = name.toLowerCase(Locale.ROOT).replace("+", "plus");
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n.length(); i++) {
+            char c = n.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) b.append(c);
+        }
+        return b.toString();
+    }
+
     static String imageUrl(String size, String path) {
         if (path == null || !IMAGE_PATH.matcher(path).matches()) return null;
         return IMAGES + size + path;

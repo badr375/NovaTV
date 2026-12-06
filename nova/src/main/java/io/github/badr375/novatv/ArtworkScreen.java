@@ -27,6 +27,8 @@ final class ArtworkScreen extends Screen {
     private final List<Card> cards = new ArrayList<>();
     private final List<File> files = new ArrayList<>();
     private int bannerIndex;
+    private int autoIndex;
+    private int sceneStart;
     private int renderGeneration;
 
     ArtworkScreen(NovaActivity a, AppCatalog.App app) {
@@ -168,6 +170,30 @@ final class ArtworkScreen extends Screen {
             }
         });
         add(imp);
+        // Automatic: what the app streams (with the Movie Database on), else today's scenery.
+        autoIndex = cards.size();
+        final Card auto = new Card(nova).text(s(R.string.automatic), s(store.streamOn() ? R.string.automatic_stream
+                : R.string.automatic_scenery));
+        nova.background(new Runnable() {
+            @Override
+            public void run() {
+                final Bitmap b = ShelfRenderer.sceneThumb(nova, store.scene(app.pkg), 0, 0);
+                nova.onMain(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (b != null) auto.image(b);
+                    }
+                });
+            }
+        });
+        auto.onClick(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                store.setArt(app.pkg, "");
+                changed();
+            }
+        });
+        add(auto);
         for (final File f : store.images()) {
             files.add(f);
             String t = store.fileTitle(f);
@@ -183,6 +209,30 @@ final class ArtworkScreen extends Screen {
                 @Override
                 public void onClick(View v) {
                     store.setImage(app.pkg, f);
+                    changed();
+                }
+            });
+            add(c);
+        }
+        sceneStart = cards.size();
+        for (final String scene : ShelfOptions.SCENES) {
+            final Card c = new Card(nova).text(ShelfOptions.sceneName(scene), s(R.string.scenery));
+            nova.background(new Runnable() {
+                @Override
+                public void run() {
+                    final Bitmap b = ShelfRenderer.sceneThumb(nova, scene, 0, 0);
+                    nova.onMain(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (b != null) c.image(b);
+                        }
+                    });
+                }
+            });
+            c.onClick(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    store.setArt(app.pkg, "scene:" + scene);
                     changed();
                 }
             });
@@ -230,10 +280,14 @@ final class ArtworkScreen extends Screen {
     private int selectedIndex() {
         ShelfStore.Entry e = store.entry(app.pkg, app.label);
         if (e.kind == ShelfStore.KIND_IMAGE && e.file != null) {
-            for (int i = 0; i < files.size(); i++) if (files.get(i).getName().equals(e.file.getName())) return i + 1;
+            for (int i = 0; i < files.size(); i++) {
+                if (files.get(i).getName().equals(e.file.getName())) return autoIndex + 1 + i;
+            }
         }
-        if (e.kind == ShelfStore.KIND_BANNER) return bannerIndex;
-        return -1;
+        String a = store.art(app.pkg);
+        if (a.startsWith("scene:")) return sceneStart + ShelfOptions.SCENES.indexOf(a.substring(6));
+        if (ShelfStore.BANNER.equals(a)) return bannerIndex;
+        return a.isEmpty() ? autoIndex : -1;
     }
 
     private void focusSelected() {
@@ -269,6 +323,7 @@ final class ArtworkScreen extends Screen {
         // The banner composition is rendered at the default focus point; images are cropped live by the scene.
         final ShelfStore.Entry preview = new ShelfStore.Entry(e.pkg, e.kind, e.file, e.title, e.showTitle,
                 "center", 0f);
+        preview.scene = e.scene;
         nova.background(new Runnable() {
             @Override
             public void run() {

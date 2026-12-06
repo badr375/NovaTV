@@ -14,7 +14,39 @@ final class ShelfOptions {
 
     // Global, in Settings > Top Shelf.
     static final List<String> MODES = Arrays.asList("perapp", "wallpaper", "banner");
-    static final List<String> FALLBACKS = Arrays.asList("banner", "wallpaper");
+    /** When an app has no artwork of its own: scenery (the default), its banner, or the wallpaper. */
+    static final List<String> FALLBACKS = Arrays.asList("scenery", "banner", "wallpaper");
+
+    /**
+     * The scenery of the Top Shelf (assets/shelf/NAME.webp, 1280 x 720): public-domain and Unsplash-licence
+     * photographs, credited in SCENERY-CREDITS.md.
+     */
+    static final List<String> SCENES = Arrays.asList("summit", "canyon", "mesa", "jellyfish", "reflection", "dunes",
+            "valley", "startrails", "ocean", "slotcanyon", "pier", "nightearth", "meadow", "facade", "nebula");
+
+    /**
+     * The scene for the app at {@code position} on the Home Screen (Top Row first) on day {@code day}: neighbours get
+     * different scenes, and every app moves on to the next scene each day.
+     */
+    static String sceneFor(int position, long day, String pkg) {
+        int n = SCENES.size();
+        long base = position >= 0 ? position : (pkg == null ? 0 : (pkg.hashCode() & 0x7fffffffL));
+        return SCENES.get((int) Math.floorMod(base + day, (long) n));
+    }
+
+    /** "slotcanyon" gives "Slot Canyon": the names shown on the Top Shelf Artwork cards. */
+    static String sceneName(String scene) {
+        switch (scene) {
+            case "slotcanyon":
+                return "Slot Canyon";
+            case "startrails":
+                return "Star Trails";
+            case "nightearth":
+                return "Earth at Night";
+            default:
+                return scene.isEmpty() ? "" : Character.toUpperCase(scene.charAt(0)) + scene.substring(1);
+        }
+    }
     static final List<String> TITLES = Arrays.asList("on", "off");
     static final List<String> MOTIONS = Arrays.asList("pan", "still");
     static final List<String> DIMS = Arrays.asList("low", "off", "medium");

@@ -79,6 +79,14 @@ public final class NovaActivity extends Activity {
     private GlassView dockGlass;
     private TextView dockHint;
     private TextView heroTitle;
+    private FrameLayout titleBox;
+    private LinearLayout shelfLogo;
+    private ImageView shelfLogoIcon;
+    private TextView shelfLogoName;
+    private String titleKey = "";
+    private java.util.concurrent.ExecutorService net;
+    private final Set<String> streamAsked = new HashSet<>();
+    private final Map<String, Long> streamTried = new HashMap<>();
     private TextView shelfHint;
     private TextView focusLabel;
     private GlassView capsule;
@@ -270,6 +278,7 @@ public final class NovaActivity extends Activity {
         updateClock();
         updateNetwork();
         watchNetwork(true);
+        shelfStore.setStream(new File(getCacheDir(), "stream"), new SecretStore(this).has());
         updatePanning();
     }
 
@@ -300,6 +309,8 @@ public final class NovaActivity extends Activity {
         }
         main.removeCallbacksAndMessages(null);
         if (worker != null) worker.shutdownNow();
+        if (net != null) net.shutdownNow();
+        main.removeCallbacks(streamRunnable);
         super.onDestroy();
     }
 
@@ -385,7 +396,27 @@ public final class NovaActivity extends Activity {
         heroTitle.setIncludeFontPadding(false);
         heroTitle.setLetterSpacing(0.01f);
         heroTitle.setShadowLayer(18, 0, 2, 0x59000000);
-        root.addView(heroTitle, new FrameLayout.LayoutParams(-2, -2));
+        // The title and the app's logo share a box: the grid fades the box, a change of app cross-fades its content.
+        titleBox = new FrameLayout(this);
+        titleBox.setClipChildren(false);
+        root.addView(titleBox, new FrameLayout.LayoutParams(-1, -1));
+        titleBox.addView(heroTitle, new FrameLayout.LayoutParams(-2, -2));
+        shelfLogo = new LinearLayout(this);
+        shelfLogo.setOrientation(LinearLayout.HORIZONTAL);
+        shelfLogo.setGravity(Gravity.CENTER_VERTICAL);
+        shelfLogoIcon = new ImageView(this);
+        shelfLogoIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        shelfLogoIcon.setClipToOutline(true);
+        shelfLogo.addView(shelfLogoIcon, new LinearLayout.LayoutParams(1, 1));
+        shelfLogoName = new TextView(this);
+        shelfLogoName.setTypeface(Ui.anton(this));
+        shelfLogoName.setTextColor(0xFFFFFFFF);
+        shelfLogoName.setIncludeFontPadding(false);
+        shelfLogoName.setSingleLine(true);
+        shelfLogoName.setLetterSpacing(0.02f);
+        shelfLogoName.setShadowLayer(14, 0, 2, 0x66000000);
+        shelfLogo.addView(shelfLogoName, new LinearLayout.LayoutParams(-2, -2));
+        titleBox.addView(shelfLogo, new FrameLayout.LayoutParams(-2, -2));
         shelfHint = new TextView(this);
         shelfHint.setText(R.string.full_screen_hint);
         shelfHint.setTextColor(0x9EFFFFFF);
@@ -546,6 +577,9 @@ public final class NovaActivity extends Activity {
 
     /** Puts every tile (and its name) where the layout says, optionally sliding moved tiles from their old spot. */
     private void placeTiles(boolean animate) {
+        List<String> order = new ArrayList<>(layout.dock);
+        order.addAll(layout.grid);
+        shelfStore.setOrder(order);
         Map<String, int[]> before = new HashMap<>();
         if (animate) {
             for (TileView t : tiles.values()) before.put(t.pkg, new int[]{t.getLeft(), t.getTop()});
@@ -769,7 +803,7 @@ public final class NovaActivity extends Activity {
         long fade = look.ms(350);
         shelfView.setGrid(inGrid, animate);
         float chrome = inGrid ? 0f : 1f;
-        heroTitle.animate().alpha(chrome).setDuration(fade).start();
+        titleBox.animate().alpha(chrome).setDuration(fade).start();
         shelfHint.animate().alpha(inGrid || fullScreen || fSection == GridNav.STATUS || moveMode ? 0f : 1f)
                 .setDuration(fade).start();
 
@@ -839,27 +873,90 @@ public final class NovaActivity extends Activity {
 
     /** The Top Shelf title at (42, 34): one line at 96 px or two at 74 px, as in the reference. */
     private void applyTitle() {
+        applyTitle(false);
+    }
+
+    /**
+     * The Top Shelf text at (42, 34): a title in a condensed display face, one line at 96 px or two at 74 px, as in
+     * the reference; over scenery and streaming backdrops the app's logo (its icon and name) instead, with the title
+     * of what is shown under it. {@code animate} cross-fades from the previous app's text.
+     */
+    private void applyTitle(boolean animate) {
         String pkg = shelfPkg;
-        AppCatalog.App app = pkg != null ? apps.get(pkg) : null;
-        ShelfStore.Entry e = app != null ? shelfStore.entry(pkg, app.label) : null;
+        final AppCatalog.App app = pkg != null ? apps.get(pkg) : null;
+        final ShelfStore.Entry e = app != null ? shelfStore.entry(pkg, app.label) : null;
         String[] lines = e != null && e.showTitle && e.kind != ShelfStore.KIND_WALLPAPER
-                ? ShelfOptions.titleLines(e.title) : new String[0];
-        if (layout != null && layout.dock.isEmpty()) lines = ShelfOptions.titleLines(getString(R.string.app_name));
-        if (moveMode && app != null) lines = new String[0];
+                && e.kind != ShelfStore.KIND_SCENE ? ShelfOptions.titleLines(e.title) : new String[0];
+        boolean logo = e != null && e.logo;
+        if (layout != null && layout.dock.isEmpty()) {
+            lines = ShelfOptions.titleLines(getString(R.string.app_name));
+            logo = false;
+        }
+        if (moveMode && app != null) {
+            lines = new String[0];
+            logo = false;
+        }
         StringBuilder t = new StringBuilder();
         for (int i = 0; i < lines.length; i++) {
             if (i > 0) t.append('\n');
             t.append(lines[i]);
         }
-        float size = Px.f(ShelfOptions.titleSize(lines.length));
+        final String text = t.toString();
+        final boolean showLogo = logo;
+        final int count = lines.length;
+        String key = (showLogo && app != null ? app.pkg : "") + "|" + text;
+        if (animate && !key.equals(titleKey) && !look.reduceMotion) {
+            titleKey = key;
+            heroTitle.animate().cancel();
+            shelfLogo.animate().cancel();
+            heroTitle.animate().alpha(0f).setDuration(look.ms(160)).start();
+            shelfLogo.animate().alpha(0f).setDuration(look.ms(160)).withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    setTitle(text, count, showLogo, app);
+                    heroTitle.animate().alpha(1f).setDuration(look.ms(420)).setInterpolator(Look.SMOOTH).start();
+                    shelfLogo.animate().alpha(1f).setDuration(look.ms(420)).setInterpolator(Look.SMOOTH).start();
+                }
+            }).start();
+            return;
+        }
+        titleKey = key;
+        setTitle(text, count, showLogo, app);
+    }
+
+    private void setTitle(String text, int lines, boolean logo, AppCatalog.App app) {
+        int top = Px.i("left".equals(look.clockPlace) ? 84 : 34);
+        int logoH = Px.i(44);
+        shelfLogo.setVisibility(logo && app != null ? View.VISIBLE : View.GONE);
+        if (logo && app != null) {
+            try {
+                shelfLogoIcon.setImageDrawable(app.info.loadIcon(getPackageManager()));
+            } catch (RuntimeException ex) {
+                shelfLogoIcon.setImageDrawable(null);
+            }
+            shelfLogoIcon.setBackground(roundFill(0x33FFFFFF, Px.f(10)));
+            LinearLayout.LayoutParams il = (LinearLayout.LayoutParams) shelfLogoIcon.getLayoutParams();
+            il.width = logoH;
+            il.height = logoH;
+            il.rightMargin = Px.i(14);
+            shelfLogoIcon.setLayoutParams(il);
+            shelfLogoName.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, Px.f(38));
+            shelfLogoName.setText(app.label.toUpperCase(Locale.getDefault()));
+            FrameLayout.LayoutParams ll = (FrameLayout.LayoutParams) shelfLogo.getLayoutParams();
+            ll.leftMargin = Px.i(42);
+            ll.topMargin = top;
+            shelfLogo.setLayoutParams(ll);
+        }
+        // Under the logo, a streaming title is a little smaller: the logo leads.
+        float size = Px.f(logo ? (lines >= 2 ? 58 : 68) : ShelfOptions.titleSize(lines));
         heroTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size);
         heroTitle.setLineSpacing(0, 0.92f);
         // Keep long names within the left two thirds.
         heroTitle.setMaxWidth(Px.i(760));
-        heroTitle.setText(t);
+        heroTitle.setText(text);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) heroTitle.getLayoutParams();
         lp.leftMargin = Px.i(42);
-        lp.topMargin = Px.i("left".equals(look.clockPlace) ? 84 : 34);
+        lp.topMargin = logo ? top + logoH + Px.i(16) : top;
         heroTitle.setLayoutParams(lp);
     }
 
@@ -872,7 +969,8 @@ public final class NovaActivity extends Activity {
         final AppCatalog.App app = apps.get(shelfPkg);
         if (app == null) return;
         final ShelfStore.Entry e = shelfStore.entry(shelfPkg, app.label);
-        applyTitle();
+        applyTitle(animate);
+        askStream(app);
         if (e.kind == ShelfStore.KIND_WALLPAPER) {
             shelfView.show(null, 0f, animate);
             useFrost(null);
@@ -917,6 +1015,69 @@ public final class NovaActivity extends Activity {
         });
     }
 
+    /**
+     * Fetches what a streaming app offers for its Top Shelf, once the focus has rested on it for 0.8 s, when the
+     * Movie Database is on and the cache is old or empty. One app at a time; a failure waits 30 minutes.
+     */
+    private void askStream(final AppCatalog.App app) {
+        if (!shelfStore.streamOn() || !shelfStore.art(app.pkg).isEmpty()) return;
+        main.removeCallbacks(streamRunnable);
+        streamApp = app;
+        main.postDelayed(streamRunnable, 800);
+    }
+
+    private AppCatalog.App streamApp;
+
+    private final Runnable streamRunnable = new Runnable() {
+        @Override
+        public void run() {
+            final AppCatalog.App app = streamApp;
+            if (app == null || !app.pkg.equals(shelfPkg) || isDestroyed()) return;
+            final File dir = shelfStore.streamDir();
+            long now = System.currentTimeMillis();
+            Long tried = streamTried.get(app.pkg);
+            if (tried != null && now - tried < 30 * 60 * 1000L) return;
+            if (!streamAsked.add(app.pkg)) return;
+            final String token = new SecretStore(NovaActivity.this).get();
+            if (token == null) {
+                streamAsked.remove(app.pkg);
+                return;
+            }
+            if (net == null) net = Executors.newSingleThreadExecutor();
+            final String lang = "en".equals(shelfStore.get(ShelfStore.K_LANG, ShelfOptions.LANGUAGES)) ? "en-US"
+                    : Tmdb.languageTag(Locale.getDefault());
+            final String region = StreamArt.region(Locale.getDefault());
+            net.execute(new Runnable() {
+                @Override
+                public void run() {
+                    long t = System.currentTimeMillis();
+                    StreamArt.Art art = null;
+                    boolean failed = false;
+                    try {
+                        if (StreamArt.wanted(dir, app.pkg, t)) {
+                            art = StreamArt.refresh(dir, new Tmdb(token, lang), app.pkg, app.label, region, t);
+                        }
+                    } catch (Tmdb.Failure f) {
+                        failed = true;
+                    } catch (RuntimeException ex) {
+                        failed = true;
+                    }
+                    final boolean changed = art != null;
+                    final boolean fail = failed;
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            streamAsked.remove(app.pkg);
+                            if (fail) streamTried.put(app.pkg, System.currentTimeMillis());
+                            else streamTried.remove(app.pkg);
+                            if (changed && !isDestroyed()) forgetShelf(app.pkg);
+                        }
+                    });
+                }
+            });
+        }
+    };
+
     /** At most four rendered shelves (about 15 MB at 1280 x 720), least recently shown first out. */
     private void trimShelves() {
         while (shelves.size() > 4) {
@@ -931,6 +1092,13 @@ public final class NovaActivity extends Activity {
             if (k.startsWith(pkg + "|")) shelves.remove(k);
         }
         if (pkg.equals(shelfPkg)) refreshShelf(true);
+    }
+
+    /** The Movie Database settings or token changed: streaming backdrops on or off, everything drawn again. */
+    void streamChanged() {
+        shelfStore.setStream(new File(getCacheDir(), "stream"), new SecretStore(this).has());
+        streamTried.clear();
+        forgetAllShelves();
     }
 
     void forgetAllShelves() {

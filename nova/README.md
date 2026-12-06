@@ -16,7 +16,11 @@ written to run on any Android TV 8.0 (API 26) or newer.
 
 - **Cinematic Top Shelf.** The focused Top Row app's artwork fills the screen, with its title in a condensed display
   face at the top left and "Press up for full screen" above the Top Row. Up shows it full screen; Down comes back.
-  Each app has its own artwork: an image you import, a backdrop from The Movie Database, or its App Banner.
+  Each app's artwork, in this order: what you chose for it (an image you import, a Movie Database backdrop, a
+  scene or its App Banner); with the Movie Database on, a backdrop of a popular title the app streams in your region
+  (Netflix, Prime Video, Disney+ and others), a different one each day; otherwise one of 15 scenery photographs, a
+  different one for each app and each day, with the app's logo (its icon and name) at the top left. Switching apps
+  cross-fades the artwork and its text.
 - **Top Row and grid.** Real installed TV banners on 167 x 100 tiles in a frosted tray (31, 526, 1218 x 148). The
   focused tile grows 1.19x on a deep shadow with a sheen. Down into the grid: everything moves up 486 px, the Top
   Shelf blurs and dims behind the apps, and the focused app's name appears under it.
@@ -48,17 +52,32 @@ code is filled in for you) or type the address and the code, choose photos, and 
   as a new JPEG (at most 3840 x 2160), which also drops location and camera data.
 - The page is served by the TV itself under a strict Content Security Policy; nothing passes through the internet.
 
+### Why not the apps' own artwork?
+
+Android TV gives a third-party launcher no supported way to read another app's content. The TV Provider, where
+Netflix or YouTube publish their Home Screen rows, lets each app see only its own channels and programs; only
+system apps can read all of it. Now-playing artwork (media sessions) needs a special access grant TVs do not offer,
+and covers only what is playing. So NovaTV does not read or scrape other apps. Instead, with the Movie Database on,
+it asks TMDB which titles each streaming service offers in your region (availability data from JustWatch) and shows
+one of their backdrops. Apps that are not streaming services, and every app while the Movie Database is off, get
+scenery.
+
 ### The Movie Database (TMDB)
 
 1. Create a free account at themoviedb.org, then an API Read Access Token (or v3 API key) in its API settings.
 2. On the TV: Settings › Top Shelf › Movie Database. Turn it **On** and add the token. Typing it with the remote is
    slow; the Google TV app on your phone can type or paste it into the TV's text field.
 3. In a tile's Top Shelf Artwork, choose **Movie Database** or **Search Movies**.
+4. **Top Shelf from Streaming Apps** (on by default once the Movie Database is on) fills each streaming app's Top
+   Shelf by itself. It asks only when that app is focused on the Home Screen: at most two small requests per app a
+   day, the list of services once a week, and one image of about 200 KB per app a day, cached on the TV (at most 24
+   images). Turn it off on the same page.
 
 The token is stored only on the TV, encrypted with a key held in the Android Keystore; it is never shown in full,
 never logged and never backed up (backups are off for NovaTV). NovaTV connects to TMDB only while you search or
 download, over HTTPS. Downloaded backdrops stay on the TV for offline use; Settings shows their number and size and
-can clear them. This product uses the TMDB API but is not endorsed or certified by TMDB.
+can clear them. This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability data:
+JustWatch.
 
 ## Settings
 
@@ -70,7 +89,7 @@ Rows show their value; OK changes it; numbers also move with Left and Right. Bac
 | Appearance | Automatic, Dark, Light; Restore Default Appearance |
 | Wallpaper | Eight scenes, your photos, Import Images, Add Photo |
 | Home Screen | Columns (4 to 7), Tile Size, Spacing, Corner Radius, Tile Shape (5:3 or 16:9), App Names, Top Row Style |
-| Top Shelf | Artwork (Per App, Wallpaper, App Banner), When an App Has No Artwork, Titles, Motion (Slow Pan or Still), Dimming, Movie Database, Imported Artwork, Reset All Top Shelf Artwork |
+| Top Shelf | Artwork (Per App, Wallpaper, App Banner), When an App Has No Artwork (Scenery, App Banner, Wallpaper), Titles, Motion (Slow Pan or Still), Dimming, Movie Database, Imported Artwork, Reset All Top Shelf Artwork |
 | Glass | Transparency, Blur, Edge Highlights |
 | Motion | Animation Speed, Focus Zoom, Light Sweep, Shadows, Reduce Motion |
 | Clock | Show, Position, 12/24-hour, Weight |
@@ -105,9 +124,10 @@ Artwork: Wallpaper.
 
 ## How it stays light
 
-- Plain framework views, no dependencies, no WebView. The test build is about 1 MB.
+- Plain framework views, no dependencies, no WebView. The test build is about 2.5 MB, mostly the scenery.
 - **Liquid Glass without real-time blur.** What is behind the glass (the Top Shelf image or the wallpaper) is blurred
   once, at a small size; every glass surface draws its part of it, re-toned, with a specular edge.
+- Scenery: 15 photographs at 1280 x 720 in WebP, 1.4 MB in all, decoded only when an app needs one.
 - **The Top Shelf is rendered once per app** on a background thread into one screen-sized bitmap, with two tiny
   blurred copies (the glass frost and the grid backdrop). At most four are kept (about 15 MB). The Slow Pan runs only
   while the Top Row is focused and nothing covers it, and stops with Reduce Motion.
@@ -140,5 +160,7 @@ Authors, SIL Open Font License 1.1 ([licence](ANTON-LICENSE-OFL.txt)), subset to
 Code generator library by Project Nayuki, MIT licence (its notice is kept in
 [`src/main/java/io/nayuki/qrcodegen`](src/main/java/io/nayuki/qrcodegen)). Movie data and images: The Movie Database
 (TMDB); the TMDB logo is TMDB's, used for the attribution TMDB requires. This product uses the TMDB API but is not
-endorsed or certified by TMDB. The icons are original line drawings; no Apple artwork, fonts or symbols are used. The wallpapers and the icon
+endorsed or certified by TMDB; streaming availability data from JustWatch. Scenery photographs: public domain and
+Unsplash Licence, from the Pop!_OS and elementary OS wallpaper collections; see [SCENERY-CREDITS.md](SCENERY-CREDITS.md).
+The icons are original line drawings; no Apple artwork, fonts or symbols are used. The wallpapers and the icon
 are generated by [`tools/make_wallpapers.py`](tools/make_wallpapers.py) and [`tools/make_icon.py`](tools/make_icon.py).

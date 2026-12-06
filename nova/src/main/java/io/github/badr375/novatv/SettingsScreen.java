@@ -437,7 +437,7 @@ final class SettingsScreen extends Screen {
         shelfChoice(R.string.shelf_artwork, ShelfStore.K_MODE, ShelfOptions.MODES,
                 new int[]{R.string.per_app, R.string.set_wallpaper, R.string.app_banner});
         shelfChoice(R.string.shelf_fallback, ShelfStore.K_FALLBACK, ShelfOptions.FALLBACKS,
-                new int[]{R.string.use_app_banner, R.string.use_wallpaper});
+                new int[]{R.string.use_scenery, R.string.use_app_banner, R.string.use_wallpaper});
         shelfChoice(R.string.shelf_titles, ShelfStore.K_TITLES, ShelfOptions.TITLES,
                 new int[]{R.string.on, R.string.off});
         final SettingRow motion = row(s(R.string.set_motion), null);
@@ -483,6 +483,7 @@ final class SettingsScreen extends Screen {
             public void onClick(View v) {
                 shelf.setTmdbOn(!shelf.tmdbOn());
                 on.value(s(shelf.tmdbOn() ? R.string.on : R.string.off));
+                nova.streamChanged();
             }
         });
         final SettingRow token = row(s(R.string.tmdb_token), s(R.string.tmdb_token_sub));
@@ -502,6 +503,7 @@ final class SettingsScreen extends Screen {
                                     return;
                                 }
                                 secrets.put(t);
+                                nova.streamChanged();
                                 show(TMDB, true);
                             }
                         });
@@ -513,15 +515,32 @@ final class SettingsScreen extends Screen {
                 @Override
                 public void onClick(View v) {
                     secrets.clear();
+                    nova.streamChanged();
                     show(TMDB, true);
                 }
             });
         }
+        final SettingRow stream = row(s(R.string.stream_art), s(R.string.stream_art_sub));
+        stream.value(s(prefs.getBoolean(ShelfStore.K_STREAM, true) ? R.string.on : R.string.off));
+        stream.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !prefs.getBoolean(ShelfStore.K_STREAM, true);
+                prefs.edit().putBoolean(ShelfStore.K_STREAM, next).apply();
+                stream.value(s(next ? R.string.on : R.string.off));
+                nova.streamChanged();
+            }
+        });
         shelfChoice(R.string.search, ShelfStore.K_SCOPE, ShelfOptions.SCOPES,
                 new int[]{R.string.movies_and_tv, R.string.movies, R.string.tv_shows});
         shelfChoice(R.string.language, ShelfStore.K_LANG, ShelfOptions.LANGUAGES,
                 new int[]{R.string.device_language, R.string.english});
         long[] d = shelf.downloaded();
+        if (shelf.streamDir() != null) {
+            long[] u = StreamArt.usage(shelf.streamDir());
+            d[0] += u[0];
+            d[1] += u[1];
+        }
         row(s(R.string.downloaded_artwork), s(R.string.downloaded_sub)).value(
                 getResources().getQuantityString(R.plurals.images, (int) d[0], (int) d[0]) + " · "
                         + ShelfStore.size(d[1])).setFocusable(true);
@@ -534,7 +553,8 @@ final class SettingsScreen extends Screen {
                             @Override
                             public void run() {
                                 shelf.clearDownloaded();
-                                nova.forgetAllShelves();
+                                if (shelf.streamDir() != null) StreamArt.clear(shelf.streamDir());
+                                nova.streamChanged();
                                 show(TMDB, true);
                             }
                         });

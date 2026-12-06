@@ -61,7 +61,7 @@
     <string name="off">Off</string>
     <string name="home_offered">NovaTV is now offered as a Home app. Your TV decides whether to ask.</string>
     <string name="home_withdrawn">NovaTV is no longer offered as a Home app</string>
-    <string name="about">NovaTV %1$s. Inter and Anton typefaces, SIL Open Font License 1.1. QR codes by Project Nayuki (MIT licence). Movie data and images from The Movie Database (TMDB). Built on CleanYourTV (MIT licence).</string>
+    <string name="about">NovaTV %1$s. Inter and Anton typefaces, SIL Open Font License 1.1. QR codes by Project Nayuki (MIT licence). Movie data and images from The Movie Database (TMDB); streaming availability from JustWatch. Scenery photographs: Unsplash and NASA (public domain or Unsplash Licence), see SCENERY-CREDITS.md. Built on CleanYourTV (MIT licence).</string>
     <!-- 0.2.0: Settings -->
     <string name="cancel">Cancel</string>
     <string name="set_appearance">Appearance</string>
@@ -180,6 +180,13 @@
     <string name="import_sub">USB, TV storage or phone</string>
     <string name="use_app_banner">Use App Banner</string>
     <string name="use_wallpaper">Use Wallpaper</string>
+    <string name="use_scenery">Show Scenery</string>
+    <string name="scenery">Scenery</string>
+    <string name="automatic">Automatic</string>
+    <string name="automatic_stream">From the app\u2019s catalogue, else scenery</string>
+    <string name="automatic_scenery">Today\u2019s scenery</string>
+    <string name="stream_art">Top Shelf from Streaming Apps</string>
+    <string name="stream_art_sub">Netflix, Prime Video, Disney+ and others show popular titles available on them in your region, from TMDB with streaming availability from JustWatch. One image per app a day, cached on this TV.</string>
     <string name="app_banner">App Banner</string>
     <string name="search_movies">Search Movies</string>
     <string name="tmdb_name">The Movie Database</string>
@@ -221,7 +228,7 @@
     <string name="clear_downloaded">Clear Downloaded Artwork</string>
     <string name="clear_downloaded_title">Clear downloaded artwork?</string>
     <string name="clear_downloaded_message">Backdrops downloaded from the Movie Database are removed from this TV. Apps that showed them go back to their default Top Shelf.</string>
-    <string name="tmdb_notice">This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
+    <string name="tmdb_notice">This product uses the TMDB API but is not endorsed or certified by TMDB. Streaming availability: JustWatch.</string>
     <string name="tmdb_footer">Movie data and images: The Movie Database (TMDB). This product uses the TMDB API but is not endorsed or certified by TMDB.</string>
     <string name="tmdb_off_title">Turn on the Movie Database?</string>
     <string name="tmdb_off_message">Searching for backdrops uses The Movie Database with your own free API token. Turn it on and add your token in Settings › Top Shelf › Movie Database.</string>

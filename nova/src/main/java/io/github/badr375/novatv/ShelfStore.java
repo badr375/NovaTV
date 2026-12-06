@@ -24,6 +24,8 @@ final class ShelfStore {
     static final String K_TMDB = "tmdb.on";
     static final String K_SCOPE = "tmdb.scope";
     static final String K_LANG = "tmdb.lang";
+    /** Top Shelf from what each streaming app offers (TMDB and JustWatch), when the Movie Database is on. */
+    static final String K_STREAM = "tmdb.stream";
 
     private static final String ART = "shelf.art.";
     private static final String TITLE = "shelf.title.";
@@ -38,6 +40,10 @@ final class ShelfStore {
     static final int KIND_WALLPAPER = 0;
     static final int KIND_IMAGE = 1;
     static final int KIND_BANNER = 2;
+    /** A scenery photograph, with the app's logo. */
+    static final int KIND_SCENE = 3;
+    /** A backdrop of a title the app streams (from the Movie Database), with the app's logo. */
+    static final int KIND_STREAM = 4;
 
     static final class Entry {
         final String pkg;
@@ -47,6 +53,10 @@ final class ShelfStore {
         final boolean showTitle;
         final String position;
         final float dim;
+        /** The scene to show, and the one to fall back on if the image cannot be read. */
+        String scene;
+        /** Show the app's logo (icon and name) at the top left. */
+        boolean logo;
 
         Entry(String pkg, int kind, File file, String title, boolean showTitle, String position, float dim) {
             this.pkg = pkg;
@@ -60,12 +70,16 @@ final class ShelfStore {
 
         /** Identifies the rendered image: a new key means a new bitmap. */
         String key() {
-            return pkg + "|" + kind + "|" + (file != null ? file.getName() + file.lastModified() : "") + "|" + position;
+            return pkg + "|" + kind + "|" + (file != null ? file.getName() + file.lastModified() : "") + "|" + position
+                    + "|" + scene;
         }
     }
 
     private final SharedPreferences p;
     private final File dir;
+    private File streamDir;
+    private boolean streamReady;
+    private List<String> order = Collections.emptyList();
 
     ShelfStore(SharedPreferences prefs, File artworkDir) {
         p = prefs;
@@ -78,6 +92,31 @@ final class ShelfStore {
 
     File dir() {
         return dir;
+    }
+
+    /** Where streaming-app backdrops are cached, and whether they may be used (Movie Database on, with a token). */
+    void setStream(File cacheDir, boolean ready) {
+        streamDir = cacheDir;
+        streamReady = ready;
+    }
+
+    File streamDir() {
+        return streamDir;
+    }
+
+    /** Whether to look for an app's streaming backdrops now. */
+    boolean streamOn() {
+        return streamReady && tmdbOn() && p.getBoolean(K_STREAM, true) && streamDir != null;
+    }
+
+    /** The Home Screen order (Top Row first): it gives neighbouring apps different scenes. */
+    void setOrder(List<String> pkgs) {
+        order = new ArrayList<>(pkgs);
+    }
+
+    /** The scene an app shows today. */
+    String scene(String pkg) {
+        return ShelfOptions.sceneFor(order.indexOf(pkg), System.currentTimeMillis() / StreamArt.DAY, pkg);
     }
 
     String get(String key, List<String> values) {
@@ -170,12 +209,17 @@ final class ShelfStore {
         p.edit().putString(FILE_TITLE + name, title).apply();
     }
 
-    /** What the Top Shelf shows for an app now, everything resolved. */
+    /**
+     * What the Top Shelf shows for an app now, everything resolved: the app's own choice; else what the app streams
+     * (when that is on and cached); else the fallback (scenery, banner or wallpaper). Reads only local files.
+     */
     Entry entry(String pkg, String appLabel) {
         String mode = mode();
         String fallback = get(K_FALLBACK, ShelfOptions.FALLBACKS);
         int kind;
         File file = null;
+        String scene = scene(pkg);
+        String streamTitle = null;
         if ("wallpaper".equals(mode)) {
             kind = KIND_WALLPAPER;
         } else if (BANNER.equals(mode)) {
@@ -186,13 +230,36 @@ final class ShelfStore {
                 File f = new File(dir, a.substring(5));
                 if (f.isFile()) file = f;
             }
-            if (file != null) kind = KIND_IMAGE;
-            else if (BANNER.equals(a)) kind = KIND_BANNER;
-            else kind = "wallpaper".equals(fallback) ? KIND_WALLPAPER : KIND_BANNER;
+            if (a.startsWith("scene:") && ShelfOptions.SCENES.contains(a.substring(6))) scene = a.substring(6);
+            StreamArt.Art stream = file == null && a.isEmpty() && streamOn()
+                    ? StreamArt.cached(streamDir, pkg, System.currentTimeMillis()) : null;
+            if (file != null) {
+                kind = KIND_IMAGE;
+            } else if (a.startsWith("scene:")) {
+                kind = KIND_SCENE;
+            } else if (BANNER.equals(a)) {
+                kind = KIND_BANNER;
+            } else if (stream != null) {
+                kind = KIND_STREAM;
+                file = stream.file;
+                streamTitle = stream.title;
+            } else {
+                kind = "wallpaper".equals(fallback) ? KIND_WALLPAPER : BANNER.equals(fallback) ? KIND_BANNER
+                        : KIND_SCENE;
+            }
         }
-        String title = title(pkg, file != null && !fileTitle(file).isEmpty() ? fileTitle(file) : appLabel);
+        String title;
+        if (kind == KIND_STREAM) {
+            title = streamTitle != null ? streamTitle : appLabel;
+        } else {
+            title = title(pkg, kind == KIND_IMAGE && !fileTitle(file).isEmpty() ? fileTitle(file) : appLabel);
+        }
         boolean show = titlesOn() && "text".equals(style(pkg));
-        return new Entry(pkg, kind, file, title, show, position(pkg), ShelfOptions.dimAlpha(dim(pkg)));
+        Entry e = new Entry(pkg, kind, file, title, show, kind == KIND_STREAM ? "center" : position(pkg),
+                ShelfOptions.dimAlpha(dim(pkg)));
+        e.scene = scene;
+        e.logo = show && (kind == KIND_SCENE || kind == KIND_STREAM);
+        return e;
     }
 
     // --------------------------------------------------------------------------------------- files

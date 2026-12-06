@@ -23,6 +23,13 @@ which is 1:1 on the MiTV-MOSR4. The arithmetic is in `LookMath` and unit-tested.
 | Settings rows | 934 wide, at least 60 tall, radius 20, white 12% glass; 17 px semibold name, 13 px line under it, value at 62% and a chevron; destructive red #ff6961 |
 | Phone Upload | Panel (293, 120, 934 x 440), radius 30; QR code on a white 280 px card, 6-digit code at 44 px; alert 520 wide, radius 34 |
 
+**Top Shelf artwork (0.3.1).** The order is: the app's own choice; with the Movie Database on, a backdrop of a
+popular title the app streams (TMDB, availability from JustWatch); else scenery, a different photograph per app and
+per day, with the app's logo (its icon and its name in Anton, 38 px, at 42, 34) and a soft corner shade baked under
+it, so the photograph stays sharp. Over a streaming backdrop the title of what is shown sits under the logo (68 px,
+58 px on two lines). Changing apps cross-fades the image (800 ms) and the text (out 160 ms, in 420 ms). The enlarged
+banner composition is shown only when App Banner is chosen.
+
 What is not copied: Apple's icons, SF Pro and SF Symbols, the reference films and every logo. The icons are
 original line drawings on a 24-unit grid; the faces are Inter (text) and Anton (Top Shelf titles); the artwork is
 the TV's real app banners and the person's own images or TMDB backdrops.

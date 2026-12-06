@@ -141,11 +141,11 @@ final class LibraryScreen extends Screen {
             final AppCatalog.App app = list.get(i);
             final int n = i;
             ShelfStore.Entry e = store.entry(app.pkg, app.label);
-            final Card c = new Card(nova).text(e.kind == ShelfStore.KIND_IMAGE ? e.title : app.label,
-                    e.kind == ShelfStore.KIND_IMAGE ? app.label : s(R.string.app));
+            boolean titled = e.kind == ShelfStore.KIND_IMAGE || e.kind == ShelfStore.KIND_STREAM;
+            final Card c = new Card(nova).text(titled ? e.title : app.label, titled ? app.label : s(R.string.app));
             Bitmap art = nova.tileArt(app.pkg);
             if (art != null) c.image(art);
-            if (e.kind == ShelfStore.KIND_IMAGE && e.file != null) {
+            if ((e.kind == ShelfStore.KIND_IMAGE || e.kind == ShelfStore.KIND_STREAM) && e.file != null) {
                 nova.loadThumb(e.file, tw, th, new NovaActivity.Callback<Bitmap>() {
                     @Override
                     public void done(Bitmap b) {
@@ -199,6 +199,7 @@ final class LibraryScreen extends Screen {
         final ShelfStore.Entry e = nova.shelfStore().entry(app.pkg, app.label);
         heroTitle.setText(e.title.toUpperCase(java.util.Locale.getDefault()));
         heroTitle.setVisibility(e.showTitle ? VISIBLE : INVISIBLE);
+        if (e.kind == ShelfStore.KIND_SCENE) heroTitle.setText(app.label.toUpperCase(java.util.Locale.getDefault()));
         heroText.setText(s(R.string.library_open, app.label));
         scene.setDim(e.dim);
         scene.setFocusX(ShelfOptions.focusX(e.position));
@@ -210,9 +211,10 @@ final class LibraryScreen extends Screen {
                 Bitmap b = null;
                 if (e.kind == ShelfStore.KIND_IMAGE && e.file != null) {
                     b = Wallpapers.loadSampled(e.file, w, h);
-                } else if (e.kind == ShelfStore.KIND_BANNER) {
-                    ShelfStore.Entry center = new ShelfStore.Entry(e.pkg, e.kind, null, e.title, e.showTitle,
+                } else if (e.kind != ShelfStore.KIND_WALLPAPER) {
+                    ShelfStore.Entry center = new ShelfStore.Entry(e.pkg, e.kind, e.file, e.title, e.showTitle,
                             "center", 0f);
+                    center.scene = e.scene;
                     ShelfRenderer.Shelf r = ShelfRenderer.render(nova.getApplicationContext(), center, app, w, h, 50);
                     b = r != null ? r.image : null;
                 }

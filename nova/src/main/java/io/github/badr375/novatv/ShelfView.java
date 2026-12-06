@@ -65,7 +65,7 @@ final class ShelfView extends View {
         }
         fade = 0f;
         fadeAnim = ValueAnimator.ofFloat(0f, 1f);
-        fadeAnim.setDuration(Look.get().ms(600));
+        fadeAnim.setDuration(Look.get().ms(800));
         fadeAnim.setInterpolator(Look.SMOOTH);
         fadeAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override

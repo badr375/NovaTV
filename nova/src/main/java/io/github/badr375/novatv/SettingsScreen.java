@@ -3,6 +3,7 @@ package io.github.badr375.novatv;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.view.KeyEvent;
+import android.content.Intent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -663,8 +664,9 @@ final class SettingsScreen extends Screen {
                         });
             }
         });
+        homeButton();
         system(R.string.tv_settings, SystemActions.settings());
-        system(R.string.google_tv, SystemActions.stockHome(nova));
+        googleTv();
         system(R.string.manage_apps, SystemActions.apps());
         TextView about = Ui.label(nova, 13, Ui.MEDIUM, 0x99FFFFFF);
         about.setSingleLine(false);
@@ -673,6 +675,87 @@ final class SettingsScreen extends Screen {
         lp.topMargin = Px.i(14);
         lp.leftMargin = Px.i(22);
         rows.addView(about, lp);
+    }
+
+    /** The optional Home helper: its state (switched on in the TV's Accessibility settings) and its two options. */
+    private void homeButton() {
+        final boolean on = HomeButton.enabled(nova);
+        final SettingRow r = row(s(R.string.home_button), s(R.string.home_button_sub));
+        r.value(s(on ? R.string.on : R.string.off));
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (HomeButton.enabled(nova)) {
+                    nova.alert(s(R.string.home_button_off_title), s(R.string.home_button_off_message),
+                            s(R.string.turn_off), true, new Runnable() {
+                                @Override
+                                public void run() {
+                                    HomeButton.send(nova, HomeButton.ACTION_OFF);
+                                    r.value(s(R.string.off));
+                                    r.postDelayed(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            resumed();
+                                        }
+                                    }, 600);
+                                }
+                            });
+                    return;
+                }
+                nova.alert(s(R.string.home_button_on_title), s(R.string.home_button_on_message),
+                        s(R.string.home_button_open), false, new Runnable() {
+                            @Override
+                            public void run() {
+                                Intent a = new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                                if (!SystemActions.resolves(nova, a) || !SystemActions.start(nova, a)) {
+                                    nova.alert(s(R.string.home_button), s(R.string.home_button_adb,
+                                            HomeButton.shortName(nova)), s(R.string.done), false, null);
+                                }
+                            }
+                        });
+            }
+        });
+        if (!on) return;
+        final HomeRules.Options o = HomeButton.options(nova);
+        final SettingRow power = row(s(R.string.power_on_home), s(R.string.power_on_home_sub));
+        power.value(s(o.powerOn ? R.string.on : R.string.off));
+        power.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                o.powerOn = !o.powerOn;
+                HomeButton.save(nova, o);
+                power.value(s(o.powerOn ? R.string.on : R.string.off));
+            }
+        });
+        final SettingRow key = row(s(R.string.home_response), s(R.string.home_response_sub));
+        key.value(s(o.instant ? R.string.home_instant : R.string.home_standard));
+        key.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                o.instant = !o.instant;
+                HomeButton.save(nova, o);
+                key.value(s(o.instant ? R.string.home_instant : R.string.home_standard));
+            }
+        });
+    }
+
+    /** Google TV's home screen, which the Home helper then leaves on screen until another app opens. */
+    private void googleTv() {
+        final Intent stock = SystemActions.stockHome(nova);
+        if (stock == null || !SystemActions.resolves(nova, stock)) return;
+        SettingRow r = row(s(R.string.google_tv), null).chevron(true);
+        r.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean helper = HomeButton.enabled(nova);
+                if (helper) HomeButton.send(nova, HomeButton.ACTION_PASS);
+                if (!SystemActions.start(nova, new Intent(stock))) {
+                    nova.showToast(s(R.string.not_on_this_tv));
+                } else if (helper) {
+                    nova.showToast(s(R.string.google_tv_stays));
+                }
+            }
+        });
     }
 
     /** A shortcut to one of the TV's own screens (Control Center's 0.2.0 round buttons live here now). */

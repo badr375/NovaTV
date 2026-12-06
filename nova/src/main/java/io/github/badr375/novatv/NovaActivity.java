@@ -239,7 +239,7 @@ public final class NovaActivity extends Activity {
         look.load(prefs);
         shelfStore = new ShelfStore(prefs, artworkDir());
         applyMaterial();
-        homeMode = isHomeIntent(getIntent());
+        homeMode = isHomeIntent(getIntent()) || HomeButton.enabled(this);
         buildViews();
         setContentView(root);
         // In panels and pages the light follows Android's focus, as on the Home Screen it follows the tiles.
@@ -296,6 +296,11 @@ public final class NovaActivity extends Activity {
         if (perf == null) perf = new PerfMonitor(this);
         perf.start(getWindow());
         updatePanning();
+        // With the Home helper on, NovaTV is the Home screen however it was opened: Back at the top stays.
+        if (!homeMode && HomeButton.enabled(this)) homeMode = true;
+        // Back from the TV's Accessibility settings: show whether the Home helper is now on.
+        Overlay o = top();
+        if (o != null && o.screen instanceof SettingsScreen) o.screen.resumed();
     }
 
     @Override
@@ -1396,7 +1401,7 @@ public final class NovaActivity extends Activity {
                 return;
             }
         }
-        // Opened from the TV's own home screen: Back returns there. As the Home app, stay.
+        // Opened from the TV's own home screen: Back returns there. As the Home app (or with the Home helper), stay.
         if (!homeMode) finish();
     }
 

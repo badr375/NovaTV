@@ -94,7 +94,7 @@ Rows show their value; OK changes it; numbers also move with Left and Right. Bac
 | Motion | Animation Speed, Focus Zoom, Light Sweep, Shadows, Reduce Motion |
 | Clock | Show, Position, 12/24-hour, Weight |
 | Apps | Show Hidden Apps, Reset App Layout |
-| Home App | Offer NovaTV as Home App (off by default); TV Settings, Google TV, Manage Apps; version |
+| Home App | Offer NovaTV as Home App (off by default); Return to NovaTV (off by default), with Open at Power On and Home Button (Standard or Instant) once it is on; TV Settings, Google TV, Manage Apps; version |
 
 Updating from 0.2.0 keeps every setting, the app order, the Top Row and hidden apps (same app id and signing key).
 The new defaults (6 columns, 5:3 tiles) apply only to settings you never changed. 0.2.0's "Top Shelf off" becomes
@@ -108,15 +108,70 @@ Artwork: Wallpaper.
 | OK | Open the app or button. |
 | Hold OK (or Menu) | Tile options. |
 | Back | Full screen or grid → Top Row → back to Google TV. Closes panels and screens and cancels Move. |
-| Home, Input, Settings, YouTube, Netflix, Prime Video | Untouched: the TV handles them as before. |
+| Home | Untouched, unless Return to NovaTV is on (below): then it brings back NovaTV. |
+| Input, Settings, YouTube, Netflix, Prime Video | Untouched: the TV handles them as before. |
+
+## NovaTV as the Home screen
+
+Some TVs keep Google TV as Home whichever app is chosen. On the Xiaomi MiTV-MOSR4 (upstream cleanyourtv
+[#49](https://github.com/Gathin23/cleanyourtv/issues/49)) `cmd package set-home-activity` and the HOME role both
+report success, yet Home still opens Google TV: it outranks every other Home app, and the next one in line is
+Setup's recovery screen. The fix in that issue disabled Google TV and setupwraith. NovaTV does not do that. Its
+optional helper, **Return to NovaTV**, leaves both installed, enabled and Android's Home:
+
+- When Google TV's home screen comes to the front (Home, Back out of an app, power-on), NovaTV opens in its place.
+  NovaTV is started like an app, so Google TV stays the home process and the remote's YouTube and Netflix buttons,
+  which go through it, keep working (upstream #1274). Setup and recovery screens are never covered.
+- **Open at Power On** (on by default): NovaTV opens when the TV is turned on or wakes from standby. A Live TV input
+  that the TV resumes in the first four seconds is sent back once.
+- **Home Button: Standard** (default) learns only which app comes to the front. Google TV may show for a moment
+  before NovaTV. **Instant** also catches the Home key, so Google TV does not show at all, but on this model a key
+  helper stops a held volume key from repeating: one step per press (upstream #944).
+- Google TV opened from NovaTV Settings stays on screen until you open an app or turn off the TV. In Standard
+  mode, pressing Home there leaves you in Google TV. Open NovaTV from the app row, or use Instant.
+
+Turn it on: NovaTV Settings › Home App › Return to NovaTV opens the TV's Accessibility settings; under Services,
+choose **NovaTV Home Button**. If the TV shows no Services list, over ADB:
+
+```sh
+adb shell settings get secure enabled_accessibility_services
+# empty or null:
+adb shell settings put secure enabled_accessibility_services io.github.badr375.novatv/.HomeHelper
+# otherwise, keep what was there and add NovaTV after a colon:
+adb shell settings put secure enabled_accessibility_services '<what it printed>:io.github.badr375.novatv/.HomeHelper'
+adb shell settings put secure accessibility_enabled 1
+```
+
+Turn it off: Return to NovaTV › Turn Off, or the TV's Accessibility settings, or write back the list printed
+before. Nothing else changes, so turning it off is all there is to undo.
+
+Cost: the helper runs in its own process (`io.github.badr375.novatv:home`) with no images, so the main NovaTV
+process and its artwork can be reclaimed while another app plays. It is told about window changes only (a few per
+button press; apps send nothing else), reads no screen content, keeps no timers and makes no connections.
+
+### Check on the TV
+
+None of this has run on a MiTV-MOSR4 yet. After turning it on:
+
+1. `adb shell dumpsys accessibility | grep -i novatv`: the service is bound, `capabilities=8` is fine; in
+   Standard there must be no `FLAG_REQUEST_FILTER_KEY_EVENTS`.
+2. Press Home from Netflix, YouTube and an HDMI input; then `adb shell dumpsys activity activities | grep
+   mFocusedApp` shows `io.github.badr375.novatv/.NovaActivity`.
+3. Hold Volume Up: in Standard it ramps as before.
+4. Standby with the remote, wait a minute, wake: NovaTV is in front. Then pull the plug for a cold start.
+5. The YouTube, Netflix, Prime Video, Input and mic buttons still work; Back at NovaTV's Top Row stays in NovaTV.
+6. `adb shell dumpsys meminfo io.github.badr375.novatv:home` for the helper's own memory.
+
+If anything misbehaves, turn the helper off and Home is Google TV again.
 
 ## Safety and privacy
 
 - Nothing is disabled, uninstalled or replaced, and NovaTV runs no script on the TV. No root, no firmware changes.
 - Permissions: `ACCESS_NETWORK_STATE` (Control Center), `INTERNET` (only for The Movie Database and Phone Upload,
   both off by default), `READ_EXTERNAL_STORAGE` / `READ_MEDIA_IMAGES` (asked only when you open USB Drive or TV
-  Storage in Import Artwork) and `BLUETOOTH` up to Android 11 (whether Bluetooth is on). No location, no accessibility
-  service, no background service: NovaTV only works while it is on screen.
+  Storage in Import Artwork) and `BLUETOOTH` up to Android 11 (whether Bluetooth is on). No location. No background service unless you
+  turn on Return to NovaTV, an accessibility service that only learns which app comes to the front (see above);
+  otherwise NovaTV only works while it is on screen.
 - No tracking, analytics or advertisements, and no connection at all unless you use one of the two optional features.
   Outgoing connections are HTTPS only.
 - **Home is opt-in.** The manifest's HOME entry (`.HomeAlias`) is disabled at install, so NovaTV cannot become the

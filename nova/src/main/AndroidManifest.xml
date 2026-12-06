@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- NovaTV installs as an ordinary TV app next to the TV's own launcher. It runs no service and does nothing in
-     the background: it only works while it is on screen. The network is used for two optional features that are
+<!-- NovaTV installs as an ordinary TV app next to the TV's own launcher. It does nothing in the background unless
+     the person switches on its optional Home helper in the TV's Accessibility settings (HomeHelper, below). The network is used for two optional features that are
      off until the person turns them on: The Movie Database (HTTPS, while searching) and Phone Upload (a local
      server on the home network, while the Import screen is open). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -18,6 +18,12 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <!-- Whether Bluetooth is on, for its Control Center button (Android 11 and older need this to ask). -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+
+    <!-- Messages between NovaTV and its Home helper's process; signature-only, so no other app can send them. -->
+    <permission
+        android:name="io.github.badr375.novatv.permission.HOME_HELPER"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.badr375.novatv.permission.HOME_HELPER" />
 
     <!-- Android 11 package visibility: the apps shown as tiles, the TV's own launcher, and the settings
          screens behind the Control Center tiles. -->
@@ -134,5 +140,25 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+
+        <!-- Optional Home helper: off until the person switches it on in the TV's Accessibility settings, and off
+             again there or from NovaTV Settings. Opens NovaTV in place of Google TV's home screen and at power-on;
+             Google TV stays installed, enabled and Android's Home. Its own small process (":home") keeps NovaTV's
+             artwork memory free to be reclaimed while another app plays. directBootAware: Android 11 drops a
+             helper that is not while the user is still locked at boot. -->
+        <service
+            android:name=".HomeHelper"
+            android:label="@string/home_helper_name"
+            android:process=":home"
+            android:directBootAware="true"
+            android:exported="true"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/home_helper" />
+        </service>
     </application>
 </manifest>

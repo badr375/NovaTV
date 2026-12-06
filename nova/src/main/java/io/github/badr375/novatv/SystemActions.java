@@ -248,6 +248,99 @@ final class SystemActions {
         }
     }
 
+    /** "On" or "Off" for Control Center; empty when this TV will not say. */
+    static String bluetoothState(Context c) {
+        try {
+            android.bluetooth.BluetoothManager bm =
+                    (android.bluetooth.BluetoothManager) c.getSystemService(Context.BLUETOOTH_SERVICE);
+            android.bluetooth.BluetoothAdapter a = bm != null ? bm.getAdapter() : null;
+            if (a == null) return "";
+            return c.getString(a.isEnabled() ? R.string.on : R.string.off);
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** Where the sound goes: Bluetooth, HDMI ARC, USB or the TV's speakers. */
+    static String soundOutput(Context c) {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return c.getString(R.string.speakers);
+            boolean arc = false, usb = false;
+            for (android.media.AudioDeviceInfo d : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP) return c.getString(R.string.bluetooth);
+                // 29 is TYPE_HDMI_EARC (API 31).
+                if (t == android.media.AudioDeviceInfo.TYPE_HDMI_ARC || t == 29) arc = true;
+                if (t == android.media.AudioDeviceInfo.TYPE_USB_DEVICE
+                        || t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET) {
+                    usb = true;
+                }
+            }
+            return c.getString(arc ? R.string.hdmi_arc : usb ? R.string.usb_audio : R.string.speakers);
+        } catch (RuntimeException e) {
+            return c.getString(R.string.speakers);
+        }
+    }
+
+    /**
+     * The picture's resolution ("1080p", "4K"): the TV's picture mode is private to its maker, so Control Center shows
+     * what it can know for certain.
+     */
+    static String pictureMode(Context c) {
+        try {
+            android.view.WindowManager wm = (android.view.WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
+            android.view.Display.Mode m = wm.getDefaultDisplay().getMode();
+            int h = Math.min(m.getPhysicalWidth(), m.getPhysicalHeight());
+            return h >= 2160 ? "4K" : h >= 1080 ? "1080p" : h >= 720 ? "720p" : h + "p";
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** The TV's search (Google Assistant or the system's search screen). */
+    static boolean search(Context c) {
+        Intent assist = new Intent(Intent.ACTION_ASSIST);
+        if (resolves(c, assist) && start(c, assist)) return true;
+        Intent global = new Intent("android.search.action.GLOBAL_SEARCH");
+        return resolves(c, global) && start(c, global);
+    }
+
+    static Intent accessibility() {
+        return new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+    }
+
+    /** Starts the screen saver now, or opens its settings when the TV cannot start it directly. */
+    static boolean screenSaver(Context c) {
+        Intent dream = new Intent(Intent.ACTION_MAIN)
+                .setComponent(new ComponentName("com.android.systemui", "com.android.systemui.Somnambulator"));
+        if (resolves(c, dream) && start(c, dream)) return true;
+        Intent settings = new Intent("android.settings.DREAM_SETTINGS");
+        return resolves(c, settings) && start(c, settings);
+    }
+
+    /** The TV's IPv4 address on the home network (Wi-Fi or Ethernet), or null. */
+    static java.net.InetAddress lanAddress(Context c) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network n = cm != null ? cm.getActiveNetwork() : null;
+            NetworkCapabilities caps = n != null ? cm.getNetworkCapabilities(n) : null;
+            if (caps == null || !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
+                return null;
+            }
+            android.net.LinkProperties lp = cm.getLinkProperties(n);
+            if (lp == null) return null;
+            for (android.net.LinkAddress la : lp.getLinkAddresses()) {
+                java.net.InetAddress a = la.getAddress();
+                if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) return a;
+            }
+        } catch (RuntimeException e) {
+            return null;
+        }
+        return null;
+    }
+
     /** The opt-in HOME entry (an activity-alias, disabled at install). */
     static ComponentName homeAlias(Context c) {
         return new ComponentName(c, "io.github.badr375.novatv.HomeAlias");

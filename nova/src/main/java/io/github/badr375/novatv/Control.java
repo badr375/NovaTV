@@ -299,7 +299,7 @@ final class Control extends FrameLayout {
     @Override
     protected void onDraw(Canvas canvas) {
         if (glass != null) {
-            glass.draw(canvas, this, progress);
+            glass.draw(canvas, this, progress, 1f, 1f + 0.2f * progress);
             return;
         }
         fillPaint.setColor(Colors.blend(look.fill(), look.fillFocused(), progress));

@@ -1,0 +1,45 @@
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#0b0b0f}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,Roboto,system-ui,sans-serif;color:#fff;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
+.ph{position:relative;min-height:100%;max-width:520px;margin:0 auto;overflow:hidden;padding:28px 24px calc(40px + env(safe-area-inset-bottom))}
+.glow{position:absolute;left:-60px;right:-60px;top:-60px;height:420px;background:radial-gradient(60% 70% at 30% 30%,rgba(109,141,255,.55),rgba(59,47,201,0) 70%),radial-gradient(50% 60% at 80% 20%,rgba(255,106,125,.35),rgba(255,106,125,0) 70%);filter:blur(40px);pointer-events:none}
+.glow::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(11,11,15,0) 0,#0b0b0f 86%)}
+.top{position:relative;display:flex;align-items:center;gap:10px}
+.logo{width:34px;height:34px;border-radius:17px;background:linear-gradient(160deg,#6d8dff,#3b2fc9);display:flex;align-items:center;justify-content:center}
+.name{font-size:17px;font-weight:600}
+.what{margin-left:auto;font-size:13px;font-weight:500;opacity:.6}
+.step{position:relative;display:flex;flex-direction:column;min-height:calc(100vh - 130px)}
+.step[hidden]{display:none}
+.body{display:flex;flex-direction:column;gap:14px;padding-top:62px;flex:1}
+h1{margin:0;font-size:30px;font-weight:700;letter-spacing:-.02em;line-height:1.12}
+.h-short{margin-top:-20px}
+h2{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em}
+.lead{margin:0;font-size:16px;font-weight:500;line-height:1.45;opacity:.7}
+.label{font-size:13px;font-weight:600;opacity:.6;margin-top:18px}
+#code{height:72px;border:0;border-radius:18px;background:rgba(255,255,255,.1);color:#fff;font:inherit;font-size:36px;font-weight:700;letter-spacing:.4em;text-indent:.4em;text-align:center;box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2);outline:none;width:100%}
+#code:focus{box-shadow:inset 0 0 0 2px #0a84ff}
+.error{margin:0;min-height:20px;font-size:14px;font-weight:600;color:#ff6961}
+.foot{padding-top:24px}
+.btn{height:52px;border:0;border-radius:26px;font:inherit;font-size:17px;font-weight:600;cursor:pointer;width:100%;background:#fff;color:#1d1d1f;display:flex;align-items:center;justify-content:center;gap:10px;-webkit-tap-highlight-color:transparent}
+.btn:disabled{opacity:.4;cursor:default}
+.btn2{background:rgba(255,255,255,.14);color:#fff}
+.seg{display:flex;padding:3px;border-radius:20px;background:rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 0 0 .5px rgba(255,255,255,.14)}
+.seg-b{flex:1;height:34px;border:0;border-radius:17px;background:transparent;color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.seg-b.sel{background:#fff;color:#1d1d1f}
+.hide-input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cell{display:flex;flex-direction:column;gap:5px}
+.thumb{position:relative}
+.thumb img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:12px;background:rgba(255,255,255,.08)}
+.tick{position:absolute;right:7px;top:7px;width:22px;height:22px;border-radius:11px;background:#0a84ff;display:flex;align-items:center;justify-content:center}
+.cell span.m{font-size:12px;font-weight:500;opacity:.6}
+.cell.bad span.m{color:#ffb340;opacity:1}
+.meta{margin:0;font-size:14px;font-weight:500;opacity:.6}
+.center{display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center;padding-top:30vh}
+.pulse{width:10px;height:10px;border-radius:5px;background:#30d158;animation:pl 1.4s ease-in-out infinite}
+@keyframes pl{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.pulse{animation:none}}
+.bar{width:100%;height:6px;border-radius:3px;background:rgba(255,255,255,.16);overflow:hidden;margin-top:10px}
+.fill{height:100%;width:0;background:#fff;border-radius:3px;transition:width .2s linear}
+.ok{width:64px;height:64px;border-radius:32px;background:#30d158;display:flex;align-items:center;justify-content:center}
+.fail{background:#ff453a}
